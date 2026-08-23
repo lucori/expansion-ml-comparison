@@ -349,6 +349,8 @@ td.best .num{font-weight:700;color:var(--accent)}
 .fact span{font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .missing{color:var(--loss);font-style:italic}
 .footnote{font-size:.88rem;color:var(--muted)}
+.repo{font-size:.92rem;background:var(--accent-soft);border:1px solid var(--rule);
+  border-radius:3px;padding:.85rem 1.1rem}
 sup.ref{font-size:.62em;line-height:0;vertical-align:super;margin-left:.08em;
   font-variant-numeric:normal;font-feature-settings:normal}
 sup.ref a{text-decoration:none;font-weight:600}
@@ -478,6 +480,12 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         figure("boxplot_mae", "Fold-level MAE distributions."),
         '<hr class="rule">',
         "<h2>How this was run</h2>",
+        "<p>The measurements are the "
+        '<a href="https://huggingface.co/datasets/openadmet/openadmet-expansionrx-challenge-data">'
+        "OpenADMET–ExpansionRx blind challenge set</a>, contributed by Expansion "
+        "Therapeutics and released by OpenADMET under CC BY 4.0. Every endpoint was put "
+        "on a <code>log10(x+1)</code> scale except LogD, which is already a log quantity. "
+        "The 651 chemical clusters come from BitBIRCH-Lean at its default settings.</p>",
         "<p>The <code>ds</code> column fixes the train/test split (5,326 / 2,282 molecules "
         "after dropping unparseable SMILES and rows with no measured endpoint). The 25 "
         "replicates come from five repeats of a five-fold <code>GroupKFold</code> over the "
@@ -498,6 +506,11 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "fine-tuning recipe (100 epochs, batch 32), one model per endpoint. Only the "
         "split was overridden, so it reads the same folds as everything else.</li>"
         "</ul>",
+        '<p class="repo">Every script, the data set and all 1,342,250 predictions '
+        'are at <a href="https://github.com/PatWalters/expansion-ml-comparison">'
+        'github.com/PatWalters/expansion-ml-comparison</a>. The figures and tables '
+        'on this page rebuild from the stored predictions in about a minute, with '
+        'no retraining.</p>',
         '<p class="footnote">Statistics follow the approach in '
         '<a href="https://practicalcheminformatics.blogspot.com/2025/03/even-more-thoughts-on-ml-method.html">'
         "“Even More Thoughts on ML Method Comparisons”</a>: distributions of fold-level "
