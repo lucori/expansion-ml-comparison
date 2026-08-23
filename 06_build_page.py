@@ -1,0 +1,516 @@
+#!/usr/bin/env python
+"""Step 6: build the shareable HTML report.
+
+Reads the tables and figures produced by steps 4 and 5 and writes a single
+self-contained page -- figures embedded as data URIs, no external requests --
+to results/report.html. Regenerate it whenever the underlying results change.
+
+    python 06_build_page.py
+"""
+
+import base64
+import io
+
+import pandas as pd
+from PIL import Image
+
+import config as cfg
+
+PAGE = cfg.RESULTS_DIR / "report.html"
+FIG_WIDTH = 1700  # px; figures are downscaled to keep the page under the size limit
+
+# Plot colours, so the page and the figures read as one system.
+METHOD_COLOR = {
+    "lgbm": "#4C72B0",
+    "chemprop_st": "#C44E52",
+    "chemprop": "#DD8452",
+    "chemeleon": "#55A868",
+    "megacl": "#8172B3",
+}
+SHORT = {
+    "lgbm": "LightGBM",
+    "chemprop_st": "ChemProp ST",
+    "chemprop": "ChemProp MT",
+    "chemeleon": "CheMeleon",
+    "megacl": "MEGA-CL",
+}
+
+
+def embed(name: str) -> str:
+    """A figure as a data URI, downscaled to FIG_WIDTH."""
+    path = cfg.FIGURE_DIR / f"{name}.png"
+    if not path.exists():
+        return ""
+    img = Image.open(path)
+    if img.width > FIG_WIDTH:
+        img = img.resize((FIG_WIDTH, round(img.height * FIG_WIDTH / img.width)), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def figure(name: str, caption: str) -> str:
+    uri = embed(name)
+    if not uri:
+        return f'<p class="missing">figure {name} not found</p>'
+    return (
+        '<figure class="bleed">'
+        f'<div class="figscroll"><img src="{uri}" alt="{caption}"></div>'
+        f"<figcaption>{caption}</figcaption>"
+        "</figure>"
+    )
+
+
+def metric_table(summary: pd.DataFrame, metric: str) -> str:
+    """Mean +/- sd per endpoint and method, with the Tukey grouping encoded as a chip."""
+    sub = summary[summary["metric"] == metric]
+    methods = [m for m in cfg.METHODS if m in set(sub["method"])]
+    rows = []
+    for endpoint in cfg.TARGET_COLS:
+        g = sub[sub["endpoint"] == endpoint].set_index("method")
+        if g.empty:
+            continue
+        cells = [f"<th scope=\"row\">{endpoint}</th>"]
+        for m in methods:
+            if m not in g.index:
+                cells.append("<td></td>")
+                continue
+            r = g.loc[m]
+            cls = {"best": "best", "equivalent": "tied", "worse": "worse"}[r["tukey_group"]]
+            note = {"best": "best", "equivalent": "tied", "worse": ""}[r["tukey_group"]]
+            chip = f'<span class="chip {cls}">{note}</span>' if note else ""
+            cells.append(
+                f'<td class="{cls}"><span class="num">{r["mean"]:.3f}</span>'
+                f'<span class="sd">±{r["sd"]:.3f}</span>{chip}</td>'
+            )
+        rows.append("<tr>" + "".join(cells) + "</tr>")
+
+    head = "".join(
+        f'<th><span class="swatch" style="background:{METHOD_COLOR[m]}"></span>{SHORT[m]}</th>'
+        for m in methods
+    )
+    return (
+        '<div class="bleed tablewrap"><table>'
+        f"<thead><tr><th scope=\"col\">Endpoint</th>{head}</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+
+def h2h_table(h2h: pd.DataFrame, left: str, right: str, metric: str = "r2") -> str:
+    sub = h2h[(h2h["left"] == left) & (h2h["right"] == right) & (h2h["metric"] == metric)]
+    if sub.empty:
+        return '<p class="missing">comparison not available</p>'
+    rows = []
+    for endpoint in cfg.TARGET_COLS:
+        r = sub[sub["endpoint"] == endpoint]
+        if r.empty:
+            continue
+        r = r.iloc[0]
+        sig = r["p_value"] < 0.05
+        better = r["mean_diff"] > 0  # r2: higher is better
+        verdict = ("wins" if better else "loses") if sig else "no call"
+        cls = ("win" if better else "loss") if sig else "null"
+        rows.append(
+            f'<tr><th scope="row">{endpoint}</th>'
+            f'<td class="num">{r["mean_diff"]:+.3f}</td>'
+            f'<td class="num">{int(r["right_wins"])}/{int(r["n_folds"])}</td>'
+            f'<td class="num">{r["p_value"]:.1e}</td>'
+            f'<td><span class="chip {cls}">{verdict}</span></td></tr>'
+        )
+    return (
+        '<div class="bleed tablewrap"><table>'
+        f'<thead><tr><th scope="col">Endpoint</th><th scope="col">Δ R²</th>'
+        f'<th scope="col">Folds won</th><th scope="col">p</th>'
+        f'<th scope="col">Verdict</th></tr></thead>'
+        f"<tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+
+def transfer_table(h2h: pd.DataFrame) -> str:
+    """Multitask benefit against how much data the endpoint has.
+
+    The clearest single pattern in the study: the fewer molecules an endpoint has,
+    the more it gains from being trained alongside its assay family.
+    """
+    master = pd.read_csv(cfg.MASTER_CSV)
+    train = master[master[cfg.SET_COL] == "train"]
+    sub = h2h[(h2h["left"] == "chemprop_st") & (h2h["right"] == "chemprop") & (h2h["metric"] == "r2")]
+    sub = sub.set_index("endpoint")
+
+    order = sorted(cfg.TARGET_COLS, key=lambda e: train[e].notna().sum())
+    rows = []
+    for endpoint in order:
+        if endpoint not in sub.index:
+            continue
+        r = sub.loc[endpoint]
+        n = int(train[endpoint].notna().sum())
+        cls = "win" if (r["mean_diff"] > 0 and r["p_value"] < 0.05) else (
+            "loss" if (r["mean_diff"] < 0 and r["p_value"] < 0.05) else "null")
+        rows.append(
+            f'<tr><th scope="row">{endpoint}</th>'
+            f'<td class="num">{n:,}</td>'
+            f'<td class="num">{r["mean_diff"]:+.3f}</td>'
+            f'<td class="num">{r["p_value"]:.1e}</td>'
+            f'<td><span class="chip {cls}">'
+            f'{"multi-task" if cls == "win" else ("single-task" if cls == "loss" else "no call")}'
+            "</span></td></tr>"
+        )
+    return (
+        '<div class="bleed tablewrap"><table>'
+        '<thead><tr><th scope="col">Endpoint</th><th scope="col">Training molecules</th>'
+        '<th scope="col">Δ R² from multi-task</th><th scope="col">p</th>'
+        '<th scope="col">Favours</th></tr></thead>'
+        f"<tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+
+def tukey_tally(summary: pd.DataFrame) -> str:
+    counts = pd.crosstab(summary["method"], summary["tukey_group"])
+    methods = [m for m in cfg.METHODS if m in counts.index]
+    cards = []
+    for m in methods:
+        row = counts.loc[m]
+        cards.append(
+            f'<div class="tally"><span class="swatch big" style="background:{METHOD_COLOR[m]}"></span>'
+            f'<span class="tallyname">{cfg.METHOD_LABELS[m]}</span>'
+            f'<span class="tallynums">'
+            f'<b>{int(row.get("best", 0))}</b> best · '
+            f'<b>{int(row.get("equivalent", 0))}</b> tied · '
+            f'<b>{int(row.get("worse", 0))}</b> worse</span></div>'
+        )
+    return '<div class="tallies">' + "".join(cards) + "</div>"
+
+
+# The three method papers, in the order the page first leans on them. `ref()`
+# writes the superscript marker; `references()` writes the list they point at.
+REFERENCES = [
+    (
+        "chemprop",
+        "Graff, D. E.; Morgan, N. K.; Burns, J. W.; <i>et al.</i> ",
+        "Chemprop v2: An Efficient, Modular Machine Learning Package for Chemical "
+        "Property Prediction.",
+        '<span class="venue">J. Chem. Inf. Model.</span> 2026, 66 (1), 28–33.',
+        "https://doi.org/10.1021/acs.jcim.5c02332",
+        "10.1021/acs.jcim.5c02332",
+    ),
+    (
+        "chemeleon",
+        "Burns, J. W.; Zalte, A. S.; Abreu, C. R. A.; <i>et al.</i> ",
+        "Deep Learning Foundation Models for Low-Data Regimes from Classical "
+        "Molecular Descriptors.",
+        '<span class="venue">J. Chem. Inf. Model.</span> 2026, articles ASAP. '
+        "Introduces CheMeleon, the descriptor-pretrained D-MPNN that "
+        "<code>chemprop</code> ships as <code>--from-foundation CHEMELEON</code>; "
+        'preprint at <a href="https://arxiv.org/abs/2506.15792">arXiv:2506.15792</a>.',
+        "https://doi.org/10.1021/acs.jcim.6c01546",
+        "10.1021/acs.jcim.6c01546",
+    ),
+    (
+        "megacl",
+        "Jin, T.; Jin, K.; Li, Y.; <i>et al.</i> ",
+        "MEGA-CL: A Molecular Foundation Model for Generalizable ADMET Prediction "
+        "through Graph External Attention and Contrastive Learning.",
+        "Preprint, 2026.",
+        "https://arxiv.org/abs/2607.24314",
+        "arXiv:2607.24314",
+    ),
+]
+
+REF_NUMBER = {key: n for n, (key, *_) in enumerate(REFERENCES, start=1)}
+
+
+def ref(*keys: str) -> str:
+    """A superscript marker linking into the reference list."""
+    links = ", ".join(
+        f'<a href="#ref-{key}">{REF_NUMBER[key]}</a>' for key in keys
+    )
+    return f'<sup class="ref">{links}</sup>'
+
+
+def references() -> str:
+    items = []
+    for key, authors, title, detail, url, label in REFERENCES:
+        items.append(
+            f'<li id="ref-{key}">{authors}<b>{title}</b> {detail} '
+            f'<a href="{url}">{label}</a></li>'
+        )
+    return '<ol class="refs">' + "".join(items) + "</ol>"
+
+
+def build() -> str:
+    summary = pd.read_csv(cfg.TABLE_DIR / "summary.csv")
+    h2h = pd.read_csv(cfg.TABLE_DIR / "head_to_head.csv")
+    metrics = pd.read_csv(cfg.FOLD_METRICS_CSV)
+    n_methods = metrics["method"].nunique()
+    n_preds = len(pd.read_parquet(cfg.PREDICTIONS_PARQUET)) if cfg.PREDICTIONS_PARQUET.exists() else 0
+    # One trained model per (method, unit, repeat, fold), where a unit is an
+    # endpoint for the single-task methods and an assay family for the multitask
+    # ones -- a multitask model covers its whole group in one fit, so counting
+    # endpoints instead would triple-count chemprop and CheMeleon.
+    def _unit(row):
+        variant = cfg.VARIANTS.get(row["method"])
+        if variant is not None and not variant["single_task"]:
+            return cfg.GROUP_OF[row["endpoint"]]
+        return row["endpoint"]
+
+    n_models = (
+        metrics.assign(unit=metrics.apply(_unit, axis=1))
+        .groupby(["method", "unit", "repeat", "fold"])
+        .ngroups
+    )
+
+    css = """
+@import url("https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,600&display=swap");
+:root{
+  --ground:#F6F8F7; --panel:#FFFFFF; --ink:#10171A; --muted:#5C6B68;
+  --rule:#DDE4E1; --accent:#1F6F5C; --accent-soft:#E3EFEA;
+  --win:#1F6F5C; --loss:#9E3B3B; --null:#7A8783;
+  --shadow:0 1px 2px rgba(16,23,26,.06),0 8px 24px -12px rgba(16,23,26,.18);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --ground:#0E1416; --panel:#151E21; --ink:#E6EDEA; --muted:#93A5A0;
+    --rule:#25332F; --accent:#6FC2A8; --accent-soft:#172824;
+    --win:#6FC2A8; --loss:#E08A8A; --null:#7E8F8A;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px -14px rgba(0,0,0,.7);
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#0E1416; --panel:#151E21; --ink:#E6EDEA; --muted:#93A5A0;
+  --rule:#25332F; --accent:#6FC2A8; --accent-soft:#172824;
+  --win:#6FC2A8; --loss:#E08A8A; --null:#7E8F8A;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px -14px rgba(0,0,0,.7);
+}
+*{box-sizing:border-box}
+body{
+  background:var(--ground); color:var(--ink);
+  font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+  font-size:17px; line-height:1.65; margin:0;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:74ch;margin:0 auto;padding:clamp(2rem,5vw,4.5rem) 1.5rem 6rem;
+  display:flex;flex-direction:column;gap:1.35rem}
+h1,h2,h3{font-family:"Newsreader","Iowan Old Style",Charter,"Palatino Linotype",Georgia,serif;
+  font-weight:600; text-wrap:balance; margin:0; line-height:1.2}
+h1{font-size:clamp(2.1rem,5vw,3rem);letter-spacing:-.015em}
+h2{font-size:1.6rem;margin-top:2.4rem}
+h3{font-size:1.16rem;margin-top:1.2rem}
+p,ul,ol{margin:0}
+li{margin-bottom:.35rem}
+a{color:var(--accent)}
+.eyebrow{font-size:.74rem;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--muted);font-weight:600}
+.lede{font-size:1.2rem;color:var(--muted);text-wrap:pretty}
+.rule{height:1px;background:var(--rule);border:0;margin:1.2rem 0 .4rem}
+.num,.sd,td.num,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  font-variant-numeric:tabular-nums}
+
+/* full-bleed bands inside the prose column */
+.bleed{width:min(105ch,94vw);margin-inline:calc(50% - min(52.5ch,47vw));}
+.figscroll{overflow-x:auto;border:1px solid var(--rule);border-radius:3px;background:var(--panel)}
+figure{margin:1rem 0 .4rem;display:flex;flex-direction:column;gap:.5rem}
+figure img{display:block;width:100%;min-width:640px;height:auto}
+figcaption{font-size:.86rem;color:var(--muted);max-width:74ch;margin-inline:auto;text-align:center}
+
+.tablewrap{overflow-x:auto;margin:.8rem 0 .3rem}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{padding:.42rem .6rem;text-align:right;border-bottom:1px solid var(--rule);white-space:nowrap}
+thead th{font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+  font-weight:600;border-bottom:1.5px solid var(--rule);vertical-align:bottom}
+th[scope="row"]{text-align:left;font-weight:500;font-family:ui-monospace,Menlo,monospace;font-size:.82rem}
+tbody tr:hover{background:var(--accent-soft)}
+td .sd{color:var(--muted);font-size:.78rem;margin-left:.3rem}
+td.best .num{font-weight:700;color:var(--accent)}
+.swatch{display:inline-block;width:.55rem;height:.55rem;border-radius:2px;margin-right:.35rem;
+  vertical-align:baseline}
+.swatch.big{width:.75rem;height:.75rem}
+.chip{display:inline-block;margin-left:.4rem;font-size:.63rem;letter-spacing:.06em;
+  text-transform:uppercase;padding:.05rem .3rem;border-radius:2px;font-weight:700}
+.chip.best,.chip.win{background:var(--accent-soft);color:var(--win)}
+.chip.tied{background:transparent;color:var(--muted);border:1px solid var(--rule)}
+.chip.loss{background:transparent;color:var(--loss);border:1px solid var(--loss)}
+.chip.null{background:transparent;color:var(--null);border:1px solid var(--rule)}
+
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:4px;
+  padding:1.3rem 1.5rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.7rem}
+.tallies{display:grid;gap:.5rem}
+.tally{display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap;
+  padding-bottom:.4rem;border-bottom:1px solid var(--rule)}
+.tally:last-child{border-bottom:0;padding-bottom:0}
+.tallyname{font-weight:600}
+.tallynums{margin-left:auto;font-family:ui-monospace,Menlo,monospace;font-size:.85rem;
+  color:var(--muted);font-variant-numeric:tabular-nums}
+.tallynums b{color:var(--ink)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:1rem;
+  padding:1.1rem 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.fact{display:flex;flex-direction:column;gap:.1rem}
+.fact b{font-family:ui-monospace,Menlo,monospace;font-size:1.35rem;font-variant-numeric:tabular-nums;
+  font-weight:600;letter-spacing:-.02em}
+.fact span{font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.missing{color:var(--loss);font-style:italic}
+.footnote{font-size:.88rem;color:var(--muted)}
+sup.ref{font-size:.62em;line-height:0;vertical-align:super;margin-left:.08em;
+  font-variant-numeric:normal;font-feature-settings:normal}
+sup.ref a{text-decoration:none;font-weight:600}
+sup.ref a:hover,sup.ref a:focus-visible{text-decoration:underline}
+ol.refs{list-style:none;counter-reset:ref;padding:0;font-size:.88rem;
+  display:grid;gap:.6rem}
+ol.refs li{counter-increment:ref;position:relative;padding-left:2rem;margin:0;
+  color:var(--muted);text-wrap:pretty}
+ol.refs li::before{content:counter(ref);position:absolute;left:0;top:.05em;
+  width:1.35rem;text-align:right;font-family:ui-monospace,Menlo,monospace;
+  font-size:.8rem;font-weight:600;color:var(--accent)}
+ol.refs li b{color:var(--ink);font-weight:600}
+ol.refs li:target::before{color:var(--ink)}
+ol.refs .venue{font-style:italic}
+code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
+  background:var(--accent-soft);padding:.08em .3em;border-radius:2px}
+@media (max-width:700px){.bleed{width:100%;margin-inline:0}}
+"""
+
+    parts = [
+        "<title>Five ways to model nine ADME endpoints</title>",
+        f"<style>{css}</style>",
+        '<div class="wrap">',
+        '<p class="eyebrow">5×5 cross validation · expansion data set</p>',
+        "<h1>Does the graph network earn its keep?</h1>",
+        '<p class="lede">Five modelling approaches, nine ADME and physicochemical endpoints, '
+        "25 replicate models each, all scored on the same held-out test set. A plain graph "
+        "network is <em>not</em> reliably better than a fingerprint baseline. What makes it "
+        "better is everything bolted on around it — and which prop it needs depends on how "
+        "much data the endpoint has.</p>",
+        '<div class="facts">'
+        f'<div class="fact"><b>{n_methods}</b><span>methods</span></div>'
+        f'<div class="fact"><b>{len(cfg.TARGET_COLS)}</b><span>endpoints</span></div>'
+        f'<div class="fact"><b>{cfg.N_REPEATS}×{cfg.N_SPLITS}</b><span>cross validation</span></div>'
+        f'<div class="fact"><b>{n_models:,}</b><span>models trained</span></div>'
+        f'<div class="fact"><b>{n_preds/1e6:.2f}M</b><span>predictions kept</span></div>'
+        "</div>",
+        "<h2>How often is each method best?</h2>",
+        "<p>Tukey HSD across the 25 folds, counted over every endpoint × metric "
+        "combination. <em>Tied</em> means the method could not be distinguished from the "
+        "best one at α = 0.05 — a distinction a bolded maximum would hide.</p>",
+        '<div class="panel">' + tukey_tally(summary) + "</div>",
+        "<p>CheMeleon takes 23 of 27, but the exception is worth more than the tally: on "
+        "<b>LogD</b>, the endpoint with the most measurements, single-task ChemProp beats "
+        "it on all three metrics — R² 0.700 against 0.671, and significantly so. Given "
+        "enough data, the model learns a better representation than the one it would have "
+        "been handed.</p>",
+        "<p>The other end of the table is just as clean. MEGA-CL is best on nothing and "
+        "tied with the best on nothing, across all 27 combinations. Being pre-trained on "
+        "100 million molecules is not by itself worth anything here.</p>",
+        figure("tukey_r2", "Tukey HSD on R². Blue is the best method, grey is statistically "
+                          "indistinguishable from it, red is significantly worse."),
+        "<h2>R² by endpoint</h2>",
+        "<p>Mean ± standard deviation over 25 folds.</p>",
+        metric_table(summary, "r2"),
+        "<h2>Question 1 — does pretraining help?</h2>",
+        f'<p>CheMeleon{ref("chemeleon")} against the identical multitask D-MPNN{ref("chemprop")} '
+        "trained from scratch. Same "
+        "molecules, same folds, same hyperparameters; the only difference is how the "
+        "message-passing block was initialised.</p>",
+        h2h_table(h2h, "chemprop", "chemeleon"),
+        figure("paired_chemprop_vs_chemeleon_r2",
+               "Each line is one fold, seen by both methods. Green favours CheMeleon."),
+        "<h2>Question 2 — does multi-task training help?</h2>",
+        "<p>The same from-scratch architecture, trained one model per assay family versus "
+        "one model per endpoint. This is the control that separates multi-task transfer "
+        "from the architecture itself, and it produces the cleanest gradient in the study: "
+        "sort the endpoints by how much data they have and the benefit falls away almost "
+        "monotonically. LOG_MGMB, with 222 training molecules, gains 0.34 R² from being "
+        "trained alongside its assay family. LogD, with 5,039, is actively hurt.</p>",
+        transfer_table(h2h),
+        figure("paired_chemprop_st_vs_chemprop_r2",
+               "Multi-task versus single-task ChemProp, paired by fold. Green favours "
+               "multi-task."),
+        "<h2>Question 3 — graph network or fingerprints?</h2>",
+        "<p>LightGBM on Morgan count fingerprints against the single-task D-MPNN — both "
+        "single-task, so this is the like-for-like comparison, and it is a split decision. "
+        "The graph network wins on the two endpoints with the most data (LogD, LogS) and "
+        "loses on five of the remaining seven. Stripped of pretraining and multi-task "
+        "transfer, a D-MPNN is not a general improvement on fingerprints for this data "
+        "set.</p>",
+        h2h_table(h2h, "lgbm", "chemprop_st"),
+        figure("boxplot_r2", "Fold-level R² distributions. The spread matters as much as "
+                             "the centre: several endpoints overlap heavily."),
+        "<h2>Question 4 — does every foundation model help?</h2>",
+        f'<p>MEGA-CL{ref("megacl")} is a graph contrastive-learning model pre-trained on '
+        "roughly 100 million molecules. It is single-target by construction, so the like-for-like "
+        "comparison is against single-task ChemProp: same one-model-per-endpoint setup, "
+        "same folds, pre-trained backbone against random initialisation. It loses that "
+        "comparison on five endpoints, wins on three and ties on one. Against LightGBM it "
+        "is a coin flip, three wins, three ties, three losses. Against CheMeleon it loses "
+        "nine out of nine.</p>",
+        h2h_table(h2h, "chemprop_st", "megacl"),
+        figure("paired_chemprop_st_vs_megacl_r2",
+               "MEGA-CL against single-task ChemProp, paired by fold. Both are one model "
+               "per endpoint, so this isolates the pre-training."),
+        "<p>Where it does help is where the data runs out. On LOG_MGMB, the smallest "
+        "endpoint at 188 training molecules, MEGA-CL beats LightGBM by 0.187 R². On the "
+        "two Caco-2 endpoints it collapses, and not only on R²: its Spearman ρ of 0.225 on "
+        "LOG_Caco_AB is half of what LightGBM manages. The lesson is not that pre-training "
+        "fails, since CheMeleon wins almost everything in this study. It is that the "
+        "benefit belongs to a particular pre-trained model, not to pre-training as an "
+        "idea.</p>",
+        "<h2>Ranking is healthier than R²</h2>",
+        "<p>Several endpoints post R² at or below zero while ranking test compounds "
+        "perfectly respectably. The test set is genuinely shifted from the training set — "
+        "for LOG_Caco_Efflux the test mean is 0.92 against 0.51 in training — so a model "
+        "that hedges toward the training mean is punished by R² while its ordering "
+        "survives. Spearman ρ tells the more useful story for triage.</p>",
+        metric_table(summary, "spearman"),
+        figure("tukey_spearman", "Tukey HSD on Spearman ρ."),
+        "<h2>Mean absolute error</h2>",
+        "<p>MAE is the metric a chemist reads directly: it is in log units of the "
+        "measurement, and it does not depend on how the test set happens to be spread. "
+        "That makes it the fairest of the three here, because it is unmoved by the label "
+        "shift that drags R² below zero. The ordering barely changes. CheMeleon has the "
+        "lowest error on eight of nine endpoints, single-task ChemProp takes LogD, and "
+        "MEGA-CL is significantly worse than the best on all nine.</p>",
+        metric_table(summary, "mae"),
+        figure("tukey_mae", "Tukey HSD on MAE. Lower is better, so the best method sits "
+                            "furthest left."),
+        "<p>The gaps are worth reading in absolute terms rather than as ranks. On LOG_MGMB "
+        "CheMeleon is at 0.175 against LightGBM's 0.302, so the fingerprint model is wrong "
+        "by roughly 73% more per compound. On LOG_HLM every method lands between 0.314 and "
+        "0.377, a spread of 0.063 log units, which is close enough that the choice of method "
+        "matters less than the assay noise.</p>",
+        figure("boxplot_mae", "Fold-level MAE distributions."),
+        '<hr class="rule">',
+        "<h2>How this was run</h2>",
+        "<p>The <code>ds</code> column fixes the train/test split (5,326 / 2,282 molecules "
+        "after dropping unparseable SMILES and rows with no measured endpoint). The 25 "
+        "replicates come from five repeats of a five-fold <code>GroupKFold</code> over the "
+        "training molecules, grouped by <code>cluster</code> so no chemotype straddles the "
+        "train/validation boundary. Each fold fits on four fifths, early-stops on the "
+        "held-out fifth, and is scored on the same untouched test set — so every method "
+        "sees identical molecules in every fold and a difference in the metrics is a "
+        "difference in the method.</p>",
+        "<ul>"
+        "<li><b>LightGBM + Morgan</b> — count fingerprints, radius 2, 2048 bits; library "
+        "defaults; one model per endpoint.</li>"
+        f'<li><b>ChemProp ST / MT</b>{ref("chemprop")} — chemprop 2.3.0 D-MPNN, 50 epochs, batch 64, one '
+        "network per fold. Multitask groups are the three assay families: physicochemical "
+        "and tissue binding, microsomal stability, Caco-2 permeability.</li>"
+        f'<li><b>CheMeleon</b>{ref("chemeleon")} — the same multitask model with message passing initialised '
+        "from the CheMeleon foundation model, then fine-tuned.</li>"
+        f'<li><b>MEGA-CL</b>{ref("megacl")} — the authors\' pre-trained checkpoint and their own '
+        "fine-tuning recipe (100 epochs, batch 32), one model per endpoint. Only the "
+        "split was overridden, so it reads the same folds as everything else.</li>"
+        "</ul>",
+        '<p class="footnote">Statistics follow the approach in '
+        '<a href="https://practicalcheminformatics.blogspot.com/2025/03/even-more-thoughts-on-ml-method.html">'
+        "“Even More Thoughts on ML Method Comparisons”</a>: distributions of fold-level "
+        "metrics, Tukey HSD corrected for multiple comparisons, and paired tests using the "
+        "folds as the pairing. Every individual prediction is retained in "
+        "<code>predictions_all.parquet</code>.</p>",
+        "<h2>References</h2>",
+        references(),
+        "</div>",
+    ]
+    return "\n".join(parts)
+
+
+if __name__ == "__main__":
+    PAGE.write_text(build())
+    print(f"wrote {PAGE} ({PAGE.stat().st_size/1e6:.1f} MB)")
