@@ -206,6 +206,15 @@ REFERENCES = [
         "10.1021/acs.jcim.6c01546",
     ),
     (
+        "tukey",
+        "Ash, J. R.; Wognum, C.; Rodríguez-Pérez, R.; <i>et al.</i> ",
+        "Practically Significant Method Comparison Protocols for Machine Learning "
+        "in Small Molecule Drug Discovery.",
+        '<span class="venue">J. Chem. Inf. Model.</span> 2025, 65 (18), 9398–9411.',
+        "https://doi.org/10.1021/acs.jcim.5c01609",
+        "10.1021/acs.jcim.5c01609",
+    ),
+    (
         "megacl",
         "Jin, T.; Jin, K.; Li, Y.; <i>et al.</i> ",
         "MEGA-CL: A Molecular Foundation Model for Generalizable ADMET Prediction "
@@ -235,6 +244,13 @@ def references() -> str:
             f'<a href="{url}">{label}</a></li>'
         )
     return '<ol class="refs">' + "".join(items) + "</ol>"
+
+
+LINK_BLOG = (
+    '<a href="https://practicalcheminformatics.blogspot.com/2025/03/'
+    'even-more-thoughts-on-ml-method.html">“Even More Thoughts on ML Method '
+    'Comparisons”</a>'
+)
 
 
 def build() -> str:
@@ -351,6 +367,13 @@ td.best .num{font-weight:700;color:var(--accent)}
 .footnote{font-size:.88rem;color:var(--muted)}
 .repo{font-size:.92rem;background:var(--accent-soft);border:1px solid var(--rule);
   border-radius:3px;padding:.85rem 1.1rem}
+.howto{font-size:.94rem}
+.howto h3{margin-top:0;font-size:1.02rem}
+.howto ul{padding-left:1.1rem;margin:0}
+.howto li{margin-bottom:.3rem}
+.howto b.k-best{color:var(--win)}
+.howto b.k-tied{color:var(--null)}
+.howto b.k-loss{color:var(--loss)}
 sup.ref{font-size:.62em;line-height:0;vertical-align:super;margin-left:.08em;
   font-variant-numeric:normal;font-feature-settings:normal}
 sup.ref a{text-decoration:none;font-weight:600}
@@ -401,6 +424,27 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "<p>The other end of the table is just as clean. MEGA-CL is best on nothing and "
         "tied with the best on nothing, across all 27 combinations. Being pre-trained on "
         "100 million molecules is not by itself worth anything here.</p>",
+        '<div class="panel howto">'
+        "<h3>How to read the Tukey plots</h3>"
+        "<p>Each bar is one method's mean over its 25 folds. The whiskers are a "
+        "confidence interval widened to cover every pairwise comparison in the panel "
+        "at once, which is what stops five methods and three metrics from "
+        "manufacturing a winner by chance.</p>"
+        "<ul>"
+        '<li><b class="k-best">Blue</b> is the method with the best mean. Two dashed '
+        "vertical lines mark where its interval starts and ends.</li>"
+        '<li><b class="k-tied">Grey</b> means the interval overlaps the blue one. The '
+        "difference does not survive the correction, so the two methods are not "
+        "separated by this data.</li>"
+        '<li><b class="k-loss">Red</b> means the interval clears the dashed lines '
+        "entirely. That method is worse, and the gap is real.</li>"
+        "</ul>"
+        "<p>Overlapping bars mean what they look like they mean. That is the whole "
+        "point of correcting the intervals first. R² and Spearman ρ put the best "
+        "method furthest right. MAE is an error, so its best method sits furthest "
+        f'left. The convention comes from {LINK_BLOG} and the protocols in '
+        f"Ash <i>et al.</i>{ref('tukey')}</p>"
+        "</div>",
         figure("tukey_r2", "Tukey HSD on R². Blue is the best method, grey is statistically "
                           "indistinguishable from it, red is significantly worse."),
         "<h2>R² by endpoint</h2>",

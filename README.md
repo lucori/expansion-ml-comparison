@@ -10,6 +10,12 @@ helps depends on how much data the endpoint has.
 
 ![Tukey HSD on R squared](results/figures/tukey_r2.png)
 
+Each bar is one method's mean over 25 folds, with a confidence interval widened
+to cover every pairwise comparison at once. Blue is the best mean, and the dashed
+lines mark its interval. Grey overlaps the blue interval, so the difference does
+not survive the correction. Red clears it and is worse. Overlapping bars mean
+what they look like they mean, which is the point of correcting first.
+
 ## What was compared
 
 | Method | Description | Tasks |
@@ -192,7 +198,11 @@ time-slice the GPU. One process at a time is the right call.
    Generalizable ADMET Prediction through Graph External Attention and
    Contrastive Learning. Preprint, 2026.
    [arXiv:2607.24314](https://arxiv.org/abs/2607.24314)
-4. BitBIRCH-Lean, the clustering used for the `cluster` column.
+4. Ash, J. R.; Wognum, C.; Rodríguez-Pérez, R.; et al. Practically Significant
+   Method Comparison Protocols for Machine Learning in Small Molecule Drug
+   Discovery. *J. Chem. Inf. Model.* 2025, 65 (18), 9398-9411.
+   [doi:10.1021/acs.jcim.5c01609](https://doi.org/10.1021/acs.jcim.5c01609)
+5. BitBIRCH-Lean, the clustering used for the `cluster` column.
    [github.com/mqcomplab/bblean](https://github.com/mqcomplab/bblean)
 
 ## Citing the data
