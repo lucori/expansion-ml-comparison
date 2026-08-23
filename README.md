@@ -182,9 +182,14 @@ time-slice the GPU. One process at a time is the right call.
 | `06_build_page.py` | the standalone HTML report |
 | `07_spearman_table_image.py` | metric tables as images |
 | `model_comparison.py` | Tukey helpers |
+| `PROMPTS.md` | the prompts this analysis was built from |
 | `results/fold_metrics.csv` | 1,125 rows, one per endpoint, method, repeat, and fold |
 | `results/predictions_all.parquet` | every retained prediction |
 | `results/tables/` | summary and head-to-head tables |
+
+Every script here was written by Claude Code from the 17 prompts in
+[PROMPTS.md](PROMPTS.md). That file lists them in order, with what each one
+changed.
 
 `data/`, `folds/`, and `predictions/` are not tracked. They add up to roughly
 350 MB and every one of them is rebuilt by the scripts above.
