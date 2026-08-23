@@ -16,6 +16,13 @@ lines mark its interval. Grey overlaps the blue interval, so the difference does
 not survive the correction. Red clears it and is worse. Overlapping bars mean
 what they look like they mean, which is the point of correcting first.
 
+The bar colours and the `best` / `tied` / `worse` chips in the tables come from
+two different rules. The plot asks whether a method's interval overlaps the
+reference method's. The chips read the pairwise `reject` flag. The two agree
+exactly when every method contributes the same number of folds, and they can
+drift apart when it does not. `make_tukey_plot` refuses to draw an unbalanced
+panel for that reason.
+
 ## What was compared
 
 | Method | Description | Tasks |

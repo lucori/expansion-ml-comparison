@@ -22,6 +22,33 @@ def best_method(df: pd.DataFrame, y_col: str, higher_is_better: bool, method_col
     return means.idxmax() if higher_is_better else means.idxmin()
 
 
+def assert_balanced(df: pd.DataFrame, method_col: str = "method") -> None:
+    """Refuse to plot unless every method contributed the same number of folds.
+
+    `plot_simultaneous` colours a bar by whether its interval overlaps the
+    reference method's, while `tukey_groups` (and so the chips in the tables)
+    reads the pairwise `reject` flag. Those are two different decision rules.
+    They coincide exactly when the design is balanced: statsmodels builds the
+    half-widths from Hochberg's eq 3.32, which reduces to half the pairwise
+    critical difference when every group has the same n, so `hw_i + hw_j` is the
+    Tukey critical distance to machine precision.
+
+    Drop folds from one method and the levelling stops being exact. The two
+    thresholds separate, and a mean difference landing between them gets a red
+    bar next to a "tied" chip with nothing to flag the contradiction. Losing a
+    fold to a crashed run is the realistic way that happens, so it is worth
+    catching here rather than in a reader's eye.
+    """
+    sizes = df.groupby(method_col).size()
+    if sizes.nunique() > 1:
+        counts = ", ".join(f"{name} {int(n)}" for name, n in sizes.items())
+        raise ValueError(
+            "Tukey plot needs the same number of folds per method, got "
+            f"{counts}. The bar colours and the table chips would be free to "
+            "disagree. Fill in the missing folds, or drop the method."
+        )
+
+
 def make_tukey_plot(
     df: pd.DataFrame,
     y_col: str,
@@ -40,6 +67,7 @@ def make_tukey_plot(
     """
     if ax is None:
         _, ax = plt.subplots(1, 1)
+    assert_balanced(df, method_col)
     tukey = pairwise_tukeyhsd(endog=df[y_col], groups=df[method_col], alpha=0.05)
     best = best_method(df, y_col, higher_is_better, method_col)
     tukey.plot_simultaneous(comparison_name=best, ax=ax)
