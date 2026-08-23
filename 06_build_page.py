@@ -507,12 +507,27 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         metric_table(summary, "spearman"),
         figure("tukey_spearman", "Tukey HSD on Spearman ρ."),
         "<h2>Mean absolute error</h2>",
-        "<p>MAE is the metric a chemist reads directly: it is in log units of the "
+        "<p>MAE is the metric a chemist reads closest to directly: it is in log units of the "
         "measurement, and it does not depend on how the test set happens to be spread. "
         "That makes it the fairest of the three here, because it is unmoved by the label "
         "shift that drags R² below zero. The ordering barely changes. CheMeleon has the "
         "lowest error on eight of nine endpoints, single-task ChemProp takes LogD, and "
         "MEGA-CL is significantly worse than the best on all nine.</p>",
+        '<div class="panel howto">'
+        "<h3>What a log10(x+1) MAE is worth</h3>"
+        "<p>The <code>+1</code> makes the transform nearly linear below x = 1 and only "
+        "properly logarithmic above about x = 10, and a good deal of this data sits in "
+        "the flat part: 22% of mouse brain binding values and 17% of Caco-2 Papp values "
+        "are below 1 in their native units.</p>"
+        "<p>So a fixed fold-change is not worth a fixed distance. On plasma protein "
+        "binding, a five-fold difference in free fraction spans 0.67 units between 10% "
+        "and 50% unbound, but only 0.14 units between 0.1% and 0.5%. The scale "
+        "under-weights errors on the most tightly bound compounds, which is the end a "
+        "chemist usually cares about most.</p>"
+        "<p>Every method is fit and scored on the same transformed target, so the "
+        "comparison below is untouched by this. It is the absolute reading that needs "
+        "care. An MAE of 0.175 is not a clean 1.5-fold error.</p>"
+        "</div>",
         metric_table(summary, "mae"),
         figure("tukey_mae", "Tukey HSD on MAE. Lower is better, so the best method sits "
                             "furthest left."),
@@ -529,6 +544,9 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "OpenADMET–ExpansionRx blind challenge set</a>, contributed by Expansion "
         "Therapeutics and released by OpenADMET under CC BY 4.0. Every endpoint was put "
         "on a <code>log10(x+1)</code> scale except LogD, which is already a log quantity. "
+        "LogS and Caco-2 Papp carry a further −6, which moves them from µM and "
+        "10⁻⁶ cm/s into molar and cm/s. That shift is a constant, so it cancels in "
+        "every metric here. "
         "The 651 chemical clusters come from BitBIRCH-Lean at its default settings.</p>",
         "<p>The <code>ds</code> column fixes the train/test split (5,326 / 2,282 molecules "
         "after dropping unparseable SMILES and rows with no measured endpoint). The 25 "
