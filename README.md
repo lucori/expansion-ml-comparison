@@ -90,6 +90,10 @@ Two changes were made to the released data.
    further `-6`, which moves them from µM and 10⁻⁶ cm/s into molar and cm/s.
    That shift is a constant and cancels in MAE, R² and Spearman ρ.
 
+   The `+1` is there because six of the nine endpoints report zeros, which
+   plain `log10` cannot take. There are 179 of them in `LOG_HLM`, 156 in
+   `LOG_MLM`, and fewer than a dozen apiece in the other four.
+
    Read MAE with the `+1` in mind. The transform is nearly linear below x = 1
    and only properly logarithmic above about x = 10, and a lot of this data sits
    in the flat part, from 3% of MLM values below 1 up to 22% of MBPB. A

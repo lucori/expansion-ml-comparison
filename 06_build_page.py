@@ -515,7 +515,10 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "MEGA-CL is significantly worse than the best on all nine.</p>",
         '<div class="panel howto">'
         "<h3>What a log10(x+1) MAE is worth</h3>"
-        "<p>The <code>+1</code> makes the transform nearly linear below x = 1 and only "
+        "<p>The <code>+1</code> is there because six of the nine endpoints report zeros "
+        "that plain <code>log10</code> cannot take: 179 of them in human microsomal "
+        "stability, 156 in mouse, and fewer than a dozen apiece in the other four.</p>"
+        "<p>It also makes the transform nearly linear below x = 1 and only "
         "properly logarithmic above about x = 10, and a good deal of this data sits in "
         "the flat part: 22% of mouse brain binding values and 17% of Caco-2 Papp values "
         "are below 1 in their native units.</p>"
@@ -544,6 +547,8 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "OpenADMET–ExpansionRx blind challenge set</a>, contributed by Expansion "
         "Therapeutics and released by OpenADMET under CC BY 4.0. Every endpoint was put "
         "on a <code>log10(x+1)</code> scale except LogD, which is already a log quantity. "
+        "The <code>+1</code> is there because six endpoints report zeros, which plain "
+        "<code>log10</code> cannot take. "
         "LogS and Caco-2 Papp carry a further −6, which moves them from µM and "
         "10⁻⁶ cm/s into molar and cm/s. That shift is a constant, so it cancels in "
         "every metric here. "
