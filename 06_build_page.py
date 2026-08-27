@@ -26,6 +26,7 @@ METHOD_COLOR = {
     "chemprop": "#DD8452",
     "chemeleon": "#55A868",
     "megacl": "#8172B3",
+    "monroe": "#937860",
 }
 SHORT = {
     "lgbm": "LightGBM",
@@ -33,6 +34,7 @@ SHORT = {
     "chemprop": "ChemProp MT",
     "chemeleon": "CheMeleon",
     "megacl": "MEGA-CL",
+    "monroe": "Monroe",
 }
 
 
@@ -213,6 +215,25 @@ REFERENCES = [
         '<span class="venue">J. Chem. Inf. Model.</span> 2025, 65 (18), 9398–9411.',
         "https://doi.org/10.1021/acs.jcim.5c01609",
         "10.1021/acs.jcim.5c01609",
+    ),
+    (
+        "monroe",
+        "Banaszewski, B.; Fitzgibbon, A. W. ",
+        "Monroe: A Molecular Foundation Model for In-Context Probabilistic Inference.",
+        "Preprint, 2026. A GRIT graph transformer pre-trained on 81 million PM6 molecules "
+        "and 1,089 PCBA assays, adapted downstream by a frozen encoder and TabPFN rather "
+        "than by fine-tuning. Code and weights at "
+        '<a href="https://github.com/blazejba/monroe">github.com/blazejba/monroe</a>.',
+        "https://arxiv.org/abs/2608.18982",
+        "arXiv:2608.18982",
+    ),
+    (
+        "tabpfn",
+        "Hollmann, N.; Müller, S.; Purucker, L.; <i>et al.</i> ",
+        "Accurate Predictions on Small Data with a Tabular Foundation Model.",
+        '<span class="venue">Nature</span> 2025, 637 (8045), 319–326.',
+        "https://doi.org/10.1038/s41586-024-08328-6",
+        "10.1038/s41586-024-08328-6",
     ),
     (
         "megacl",
@@ -399,16 +420,17 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         '<div class="wrap">',
         '<p class="eyebrow">5×5 cross validation · expansion data set</p>',
         "<h1>Does the graph network earn its keep?</h1>",
-        '<p class="lede">Five modelling approaches, nine ADME and physicochemical endpoints, '
+        '<p class="lede">Six modelling approaches, nine ADME and physicochemical endpoints, '
         "25 replicate models each, all scored on the same held-out test set. A plain graph "
         "network is <em>not</em> reliably better than a fingerprint baseline. What makes it "
-        "better is everything bolted on around it — and which prop it needs depends on how "
-        "much data the endpoint has.</p>",
+        "better is everything bolted on around it — and the strongest of those props does no "
+        "downstream training at all. It freezes a pre-trained encoder and predicts each "
+        "endpoint in context.</p>",
         '<div class="facts">'
         f'<div class="fact"><b>{n_methods}</b><span>methods</span></div>'
         f'<div class="fact"><b>{len(cfg.TARGET_COLS)}</b><span>endpoints</span></div>'
         f'<div class="fact"><b>{cfg.N_REPEATS}×{cfg.N_SPLITS}</b><span>cross validation</span></div>'
-        f'<div class="fact"><b>{n_models:,}</b><span>models trained</span></div>'
+        f'<div class="fact"><b>{n_models:,}</b><span>fold models</span></div>'
         f'<div class="fact"><b>{n_preds/1e6:.2f}M</b><span>predictions kept</span></div>'
         "</div>",
         "<h2>How often is each method best?</h2>",
@@ -416,19 +438,23 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "combination. <em>Tied</em> means the method could not be distinguished from the "
         "best one at α = 0.05 — a distinction a bolded maximum would hide.</p>",
         '<div class="panel">' + tukey_tally(summary) + "</div>",
-        "<p>CheMeleon takes 23 of 27, but the exception is worth more than the tally: on "
-        "<b>LogD</b>, the endpoint with the most measurements, single-task ChemProp beats "
-        "it on all three metrics — R² 0.700 against 0.671, and significantly so. Given "
-        "enough data, the model learns a better representation than the one it would have "
-        "been handed.</p>",
-        "<p>The other end of the table is just as clean. MEGA-CL is best on nothing and "
-        "tied with the best on nothing, across all 27 combinations. Being pre-trained on "
-        "100 million molecules is not by itself worth anything here.</p>",
+        "<p>Monroe takes 16 of 27 outright and ties on two more. CheMeleon takes the other "
+        "11. Nothing else is best on a single combination. The split between those two is "
+        "not noise and it does not follow data volume — it follows the assay. Monroe wins "
+        "LogD, both microsomal stability endpoints and both Caco-2 endpoints. CheMeleon "
+        "wins all three tissue-binding endpoints, plus LogS.</p>",
+        "<p>The one place a from-scratch model keeps up is <b>LogD</b>, the endpoint with "
+        "the most measurements, where single-task ChemProp is statistically tied with the "
+        "best on all three metrics. Given enough data, the model learns a representation as "
+        "good as the one it would have been handed.</p>",
+        "<p>The other end of the table is just as clean. LightGBM and MEGA-CL are best on "
+        "nothing and tied with the best on nothing, across all 27 combinations. Being "
+        "pre-trained on 100 million molecules is not by itself worth anything here.</p>",
         '<div class="panel howto">'
         "<h3>How to read the Tukey plots</h3>"
         "<p>Each bar is one method's mean over its 25 folds. The whiskers are a "
         "confidence interval widened to cover every pairwise comparison in the panel "
-        "at once, which is what stops five methods and three metrics from "
+        "at once, which is what stops six methods and three metrics from "
         "manufacturing a winner by chance.</p>"
         "<ul>"
         '<li><b class="k-best">Blue</b> is the method with the best mean. Two dashed '
@@ -495,9 +521,53 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "endpoint at 188 training molecules, MEGA-CL beats LightGBM by 0.187 R². On the "
         "two Caco-2 endpoints it collapses, and not only on R²: its Spearman ρ of 0.225 on "
         "LOG_Caco_AB is half of what LightGBM manages. The lesson is not that pre-training "
-        "fails, since CheMeleon wins almost everything in this study. It is that the "
+        "fails, since the only two methods that win anything here are both pre-trained. "
+        "It is that the "
         "benefit belongs to a particular pre-trained model, not to pre-training as an "
         "idea.</p>",
+        "<h2>Question 5 — does a foundation model need fine-tuning at all?</h2>",
+        f'<p>Monroe{ref("monroe")} is a 58.5 M-parameter graph transformer pre-trained on 81 '
+        "million PM6 molecules and 1,089 PCBA assays. What separates it from everything else "
+        "here is that nothing is trained downstream. The encoder is frozen, each molecule "
+        "becomes a single 720-dimensional vector, and "
+        f'TabPFN{ref("tabpfn")} predicts the endpoint <i>in context</i>: it is handed the '
+        "training embeddings together with their labels and returns the test predictions in "
+        "one forward pass. No weight updates, no epochs, no per-endpoint hyperparameters. "
+        "Embedding all 7,608 molecules took 32 seconds on one GPU and the 225 fold "
+        "predictions took 14 minutes. On the same card the CheMeleon arm took about six "
+        "hours and MEGA-CL took twenty-one.</p>",
+        h2h_table(h2h, "chemeleon", "monroe"),
+        figure("paired_chemeleon_vs_monroe_r2",
+               "Monroe against CheMeleon, paired by fold. The two split the endpoints "
+               "cleanly rather than one dominating."),
+        "<p>Caco-2 is where the gap is widest. Monroe reaches R² 0.471 on permeability and "
+        "0.275 on efflux; nothing else clears 0.16 and four of the other five land below "
+        "zero on both. Its Spearman ρ on permeability is 0.706 against CheMeleon's 0.564 and "
+        "LightGBM's 0.469, and it wins all 25 folds on all three metrics. Microsomal "
+        "stability goes the same way, if less dramatically.</p>",
+        "<p>Protein binding reverses it. On LOG_MPPB, CheMeleon wins all 25 folds on both "
+        "R² and Spearman, 0.541 against 0.300, and it takes LOG_MBPB and LOG_MGMB as well. "
+        "Whatever the frozen embedding captures about passive permeability and microsomal "
+        "turnover, it does not capture what fraction of a compound stays unbound in "
+        "plasma — and there, fine-tuning the representation on the assay still wins.</p>",
+        "<p>One more thing separates it. Monroe's fold-to-fold standard deviation is the "
+        "smallest of the six on all three metrics: 0.052 against CheMeleon's 0.088 on R², "
+        "averaged over the endpoints. That follows from the design. With no training loop "
+        "there is no initialisation, no early-stopping epoch and no optimiser trajectory to "
+        "vary. The only thing that changes between folds is which molecules are in the "
+        "support set.</p>",
+        '<div class="panel howto">'
+        "<h3>A disclosure</h3>"
+        "<p>Monroe's authors have run their model on this data set. Their repository ships "
+        "a notebook that predicts the untransformed ExpansionRx measurements and compares "
+        "the result against OpenADMET's CheMeleon baseline. The pre-training corpus was "
+        "screened by InChIKey against the test sets of the benchmarks they report, which do "
+        "not include this one.</p>"
+        "<p>The folds, the transform and the test set here are ours, and no Monroe "
+        "hyperparameter was tuned on them. But the model was published with these molecules "
+        "in view in a way ChemProp and LightGBM were not, and that is worth knowing when "
+        "reading the two Caco-2 panels.</p>"
+        "</div>",
         "<h2>Ranking is healthier than R²</h2>",
         "<p>Several endpoints post R² at or below zero while ranking test compounds "
         "perfectly respectably. The test set is genuinely shifted from the training set — "
@@ -510,9 +580,10 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "<p>MAE is the metric a chemist reads closest to directly: it is in log units of the "
         "measurement, and it does not depend on how the test set happens to be spread. "
         "That makes it the fairest of the three here, because it is unmoved by the label "
-        "shift that drags R² below zero. The ordering barely changes. CheMeleon has the "
-        "lowest error on eight of nine endpoints, single-task ChemProp takes LogD, and "
-        "MEGA-CL is significantly worse than the best on all nine.</p>",
+        "shift that drags R² below zero. The ordering barely changes. Monroe has the "
+        "lowest error on five of nine endpoints and CheMeleon on the other four, split the "
+        "same way as before: metabolism and permeability against binding. LightGBM and "
+        "MEGA-CL are significantly worse than the best on all nine.</p>",
         '<div class="panel howto">'
         "<h3>What a log10(x+1) MAE is worth</h3>"
         "<p>The <code>+1</code> is there because six of the nine endpoints report zeros "
@@ -536,9 +607,9 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
                             "furthest left."),
         "<p>The gaps are worth reading in absolute terms rather than as ranks. On LOG_MGMB "
         "CheMeleon is at 0.175 against LightGBM's 0.302, so the fingerprint model is wrong "
-        "by roughly 73% more per compound. On LOG_HLM every method lands between 0.314 and "
-        "0.377, a spread of 0.063 log units, which is close enough that the choice of method "
-        "matters less than the assay noise.</p>",
+        "by roughly 73% more per compound. On LOG_HLM the six methods span 0.293 to 0.377, "
+        "a spread of 0.084 log units, narrow enough that the assay noise probably matters "
+        "more than the choice.</p>",
         figure("boxplot_mae", "Fold-level MAE distributions."),
         '<hr class="rule">',
         "<h2>How this was run</h2>",
@@ -558,9 +629,9 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "replicates come from five repeats of a five-fold <code>GroupKFold</code> over the "
         "training molecules, grouped by <code>cluster</code> so no chemotype straddles the "
         "train/validation boundary. Each fold fits on four fifths, early-stops on the "
-        "held-out fifth, and is scored on the same untouched test set — so every method "
-        "sees identical molecules in every fold and a difference in the metrics is a "
-        "difference in the method.</p>",
+        "held-out fifth where there is a training loop to stop, and is scored on the same "
+        "untouched test set — so every method sees identical training molecules in every "
+        "fold and a difference in the metrics is a difference in the method.</p>",
         "<ul>"
         "<li><b>LightGBM + Morgan</b> — count fingerprints, radius 2, 2048 bits; library "
         "defaults; one model per endpoint.</li>"
@@ -572,8 +643,13 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         f'<li><b>MEGA-CL</b>{ref("megacl")} — the authors\' pre-trained checkpoint and their own '
         "fine-tuning recipe (100 epochs, batch 32), one model per endpoint. Only the "
         "split was overridden, so it reads the same folds as everything else.</li>"
+        f'<li><b>Monroe + TabPFN</b>{ref("monroe")} — the authors\' pre-trained encoder, frozen. '
+        "Every molecule becomes one 720-d embedding, computed once for the whole data set, "
+        f'and TabPFN{ref("tabpfn")} predicts each endpoint in context from that fold\'s training '
+        "embeddings. Nothing is fitted by gradient descent, so the held-out fifth goes "
+        "unused, exactly as it does for LightGBM.</li>"
         "</ul>",
-        '<p class="repo">Every script, the data set and all 1,342,250 predictions '
+        '<p class="repo">Every script, the data set and all 1,610,700 predictions '
         'are at <a href="https://github.com/PatWalters/expansion-ml-comparison">'
         'github.com/PatWalters/expansion-ml-comparison</a>. The figures and tables '
         'on this page rebuild from the stored predictions in about a minute, with '

@@ -18,5 +18,8 @@ pingouin==0.6.1
 # Only needed by 00_cluster.py, which regenerates the cluster column.
 bblean==0.10.3
 
-# The MEGA-CL arm (08_run_megacl.py) runs in a separate environment.
-# See "Reproducing the MEGA-CL arm" in the README.
+# The MEGA-CL arm (08_run_megacl.py) and the Monroe arm (09_run_monroe.py) each
+# run in their own environment. See "Reproducing the MEGA-CL arm" and
+# "Reproducing the Monroe arm" in the README. Monroe's was Python 3.12 with
+# torch==2.9.1+cu130, torch-geometric, the monroe package installed from its
+# checkout, and tabpfn==8.3.0.

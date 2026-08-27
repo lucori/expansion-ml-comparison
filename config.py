@@ -1,13 +1,17 @@
 """Shared configuration for the 5x5 cross-validated method comparison.
 
-Three modelling approaches are compared on the nine endpoints in
+Six modelling approaches are compared on the nine endpoints in
 `expansion_log_scaled.csv`:
 
-  lgbm       LightGBM regression on Morgan count fingerprints, one model per endpoint
-  chemprop   multitask D-MPNN, message passing initialised from scratch
-  chemeleon  the same multitask D-MPNN, message passing initialised from the
-             CheMeleon foundation model (Burns et al., J. Chem. Inf. Model. 2026,
-             doi:10.1021/acs.jcim.6c01546)
+  lgbm         LightGBM regression on Morgan count fingerprints, one model per endpoint
+  chemprop_st  the same D-MPNN from scratch, one model per endpoint
+  chemprop     multitask D-MPNN, message passing initialised from scratch
+  chemeleon    the same multitask D-MPNN, message passing initialised from the
+               CheMeleon foundation model (Burns et al., J. Chem. Inf. Model. 2026,
+               doi:10.1021/acs.jcim.6c01546)
+  megacl       MEGA-CL fine-tuned from the authors' checkpoint (arXiv 2607.24314)
+  monroe       Monroe's frozen encoder plus TabPFN in context, nothing trained
+               downstream (arXiv 2608.18982)
 
 The chemprop side of the pipeline follows the setup in
 ~/software/applicability/UNIQUE/scripts/config.py: the same endpoint groups, the
@@ -47,6 +51,9 @@ TABLE_DIR = RESULTS_DIR / "tables"
 MASTER_CSV = DATA_DIR / "master.csv"
 FOLD_CSV = FOLD_DIR / "fold_assignments.csv"
 FINGERPRINT_NPY = DATA_DIR / "morgan_counts.npy"
+# One 720-d Monroe embedding per molecule, in master.csv row order. Computed once
+# by 09_run_monroe.py --embed and reused by all 225 of its folds.
+MONROE_NPZ = DATA_DIR / "monroe_embeddings.npz"
 
 PREDICTIONS_PARQUET = RESULTS_DIR / "predictions_all.parquet"
 FOLD_METRICS_CSV = RESULTS_DIR / "fold_metrics.csv"
@@ -131,12 +138,21 @@ LGBM_METHOD = "lgbm"
 # the single-task chemprop arm.
 MEGACL_METHOD = "megacl"
 
+# Monroe (arXiv 2608.18982) is a graph-transformer foundation model whose downstream
+# head is not trained at all: the pre-trained encoder is frozen, every molecule
+# becomes one 720-d embedding, and TabPFN predicts each endpoint in context from
+# the labelled training embeddings. That makes it single-task like `lgbm`, and it
+# reads the same rows -- 09_run_monroe.py mirrors the LightGBM fit/test masks
+# exactly rather than the st_ fold files, which amounts to the same molecules.
+MONROE_METHOD = "monroe"
+
 METHOD_LABELS = {
     LGBM_METHOD: "LightGBM + Morgan",
     "chemprop_st": VARIANTS["chemprop_st"]["label"],
     "chemprop": VARIANTS["chemprop"]["label"],
     "chemeleon": VARIANTS["chemeleon"]["label"],
     MEGACL_METHOD: "MEGA-CL",
+    MONROE_METHOD: "Monroe + TabPFN",
 }
 METHODS = list(METHOD_LABELS)
 

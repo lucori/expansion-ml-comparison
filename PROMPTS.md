@@ -2,11 +2,11 @@
 
 The prompts that shaped this analysis and the report that came out of it, in order.
 
-The work ran as one Claude Code session against the project directory, from 15 to 23 August 2026. These 17 prompts are what a human typed. Everything else, the scripts, the fold files, the 825 model fits and the report, came out of them.
+The work ran as one Claude Code session against the project directory, from 15 to 26 August 2026. These 20 prompts are what a human typed. Everything else, the scripts, the fold files, the 1,050 fold models and the report, came out of them.
 
 ## How this list was made
 
-Extracted from the session transcript, then filtered to the prompts that specified, changed, or corrected the work. Left out: requests for progress, questions answered in conversation without changing anything, choices about scheduling and which machine to run on, and a side errand drafting a note to the MEGA-CL authors. The transcript held 42 prompts in total.
+Extracted from the session transcript, then filtered to the prompts that specified, changed, or corrected the work. Left out: requests for progress, questions answered in conversation without changing anything, choices about scheduling and which machine to run on, and a side errand drafting a note to the MEGA-CL authors. The transcript holds 69 prompts in total.
 
 The wording is copy-edited. Spelling and punctuation are corrected, and one link that had been pasted from the wrong tab now points where it was meant to. Local file paths are replaced with plain descriptions. No prompt is reordered, and nothing is added.
 
@@ -107,6 +107,25 @@ Turning the results into something publishable.
 > How can I fix the one check worth mentioning?
 
 
+## Reading the transform, and a sixth arm
+
+*26 August 2026*
+
+Two questions about the log transform, then a new paper.
+
+**18.**
+
+> Is everything really on a log10(x+1) scale? Will that skew the MAE calculation?
+
+**19.**
+
+> I used x+1 because there are zero values, which then throw an exception when converting to log scale.
+
+**20.**
+
+> There is a new paper, monroe_paper.pdf, in this directory. Let's add that one to the analysis. Remember that we'll run the actual analysis on apollo, which has a GPU.
+
+
 ## Notes on reading these
 
 A few prompts did more work than their length suggests.
@@ -116,6 +135,10 @@ Prompt 4 points at an existing project rather than restating its settings. The m
 Prompts 13 and 15 are corrections. One updates a citation that had moved from preprint to journal. The other corrects the provenance of the data set, which had been attributed to the wrong source. Both changed what was published.
 
 Prompt 17 asks for a fix to a caveat raised in an answer rather than in a prompt, which is why it reads as a fragment on its own. It produced the balance check in `model_comparison.py`.
+
+Prompt 18 is a question, not an instruction, and it is listed because the answer changed the report. Checking it against the upstream data turned up an offset the report had described wrongly, and produced the MAE caveat panel. Prompt 19 supplied the reason for the offset, which is now recorded alongside it.
+
+Prompt 20 carries one decision that is not in the text. Monroe adapts to a new endpoint through TabPFN, and its published numbers use TabPFN v3, whose weights sit behind a licence. Asked whether to use the gated v3 or the open v2, the answer was v3. That turned out to be the only workable choice anyway: v2 accepts at most 500 features and Monroe hands it 720.
 
 This file was itself asked for, and then revised, by three further prompts. They are not listed above, since they produced the file rather than the analysis.
 

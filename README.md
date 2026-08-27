@@ -1,12 +1,13 @@
 # expansion-ml-comparison
 
-Five machine learning methods, nine ADME and physicochemical endpoints, 25
+Six machine learning methods, nine ADME and physicochemical endpoints, 25
 replicate models each, all scored on the same held-out test set.
 
 The question is whether a graph neural network earns its keep against a
 fingerprint baseline. The short answer is that a plain graph network does not.
-What makes it win is pre-training or multi-task transfer, and which of the two
-helps depends on how much data the endpoint has.
+What makes it win is pre-training or multi-task transfer. The strongest method
+here does no downstream training at all. It freezes a pre-trained encoder and
+predicts each endpoint in context.
 
 ![Tukey HSD on R squared](results/figures/tukey_r2.png)
 
@@ -32,6 +33,7 @@ panel for that reason.
 | `chemprop` | the same D-MPNN, trained from scratch | one model per assay family |
 | `chemeleon` | the same D-MPNN, message passing initialised from CheMeleon | one model per assay family |
 | `megacl` | MEGA-CL, fine-tuned from the authors' pre-trained checkpoint | one model per endpoint |
+| `monroe` | Monroe's frozen encoder plus TabPFN, no downstream training | one in-context fit per endpoint |
 
 The three assay families are physicochemical and tissue binding (LogD, LogS,
 MPPB, MBPB, MGMB), microsomal stability (HLM, MLM), and Caco-2 permeability
@@ -44,16 +46,26 @@ Twenty-seven combinations in total, from nine endpoints and three metrics.
 
 | Method | Best | Tied with best | Worse |
 | --- | ---: | ---: | ---: |
-| ChemProp + CheMeleon | 23 | 1 | 3 |
-| ChemProp single-task | 3 | 1 | 23 |
-| ChemProp multi-task | 1 | 3 | 23 |
-| LightGBM + Morgan | 0 | 3 | 24 |
+| Monroe + TabPFN | 16 | 2 | 9 |
+| ChemProp + CheMeleon | 11 | 1 | 15 |
+| ChemProp single-task | 0 | 4 | 23 |
+| ChemProp multi-task | 0 | 4 | 23 |
+| LightGBM + Morgan | 0 | 0 | 27 |
 | MEGA-CL | 0 | 0 | 27 |
 
-CheMeleon takes 23 of 27. The exception is worth more than the tally. On LogD,
-the endpoint with the most measurements, single-task ChemProp beats it on all
-three metrics. Given enough data, the model learns a better representation than
-the one it would have been handed.
+Monroe takes 16 of 27 and ties on two more. CheMeleon takes the other 11.
+Nothing else is best on a single combination.
+
+The split between those two follows the assay, not the amount of data. Monroe
+wins LogD, both microsomal stability endpoints, and both Caco-2 endpoints.
+CheMeleon wins all three tissue binding endpoints, plus LogS. Caco-2 is the
+widest gap. Monroe reaches R squared 0.471 on permeability where nothing else
+clears 0.16, and it wins all 25 folds on all three metrics.
+
+The exception is worth more than the tally. On LogD, the endpoint with the most
+measurements, single-task ChemProp is statistically tied with the best. Given
+enough data, the model learns a representation as good as the one it would have
+been handed.
 
 MEGA-CL is best on nothing and tied with the best on nothing. Pre-training on
 100 million molecules is not by itself worth anything here. The benefit belongs
@@ -64,10 +76,12 @@ to a particular pre-trained model, not to pre-training as an idea.
 The `ds` column of the data file fixes a train and test split. The 25 replicates
 come from five repeats of a five-fold `GroupKFold` over the training molecules,
 grouped by `cluster`. Each fold fits on four fifths of the training set,
-early-stops on the held-out fifth, and is scored on the same untouched test set.
+early-stops on the held-out fifth where there is a training loop to stop, and is
+scored on the same untouched test set. LightGBM and Monroe have no early
+stopping to do, so they use the four fifths and ignore the rest.
 
-Every method sees identical molecules in every fold. A difference in the metrics
-is a difference in the method.
+Every method sees identical training molecules in every fold. A difference in
+the metrics is a difference in the method.
 
 Statistics follow the approach in [Even More Thoughts on ML Method
 Comparisons](https://practicalcheminformatics.blogspot.com/2025/03/even-more-thoughts-on-ml-method.html).
@@ -129,8 +143,8 @@ have a measurement for that assay, from 431 rows for `LOG_MGMB` up to 7,309 for
 
 ### From the stored predictions, about a minute
 
-Every prediction from all 825 models is in `results/predictions_all.parquet`,
-1,342,250 rows. The figures, tables, and report rebuild from it without
+Every prediction from all 1,050 fold models is in
+`results/predictions_all.parquet`, 1,610,700 rows. The figures, tables, and report rebuild from it without
 retraining anything.
 
 ```bash
@@ -150,6 +164,8 @@ python 01b_make_single_task_folds.py  # single-task fold files
 python 02_run_lightgbm.py             # 225 fits, minutes
 python 03_run_chemprop.py             # 150 runs, about 20 hours
 python 08_run_megacl.py               # 225 runs, see below
+python 09_run_monroe.py --embed       # embed every molecule once, seconds
+python 09_run_monroe.py               # 225 in-context fits, about 14 minutes
 ```
 
 Each script skips any fold whose prediction file already exists, so all of them
@@ -157,7 +173,7 @@ can be stopped and restarted. Use `--endpoint`, `--repeat`, and `--fold` to run
 a subset.
 
 Timings are from an M-series Mac for LightGBM and ChemProp, and from an RTX 5070
-Ti for MEGA-CL.
+Ti for MEGA-CL and Monroe.
 
 ### Reproducing the MEGA-CL arm
 
@@ -181,6 +197,48 @@ several fine-tuning processes at once made it slower, not faster. The model is
 small enough to be launch-latency bound, and without CUDA MPS the processes
 time-slice the GPU. One process at a time is the right call.
 
+### Reproducing the Monroe arm
+
+`09_run_monroe.py` does not vendor Monroe. Clone
+[blazejba/monroe](https://github.com/blazejba/monroe), which ships the
+pre-trained encoder in `checkpoint/` through Git LFS, and point `MONROE_HOME` at
+it.
+
+```bash
+export MONROE_HOME=~/software/monroe
+export TABPFN_TOKEN=...                # see below
+python 09_run_monroe.py --embed
+python 09_run_monroe.py
+```
+
+The encoder is never updated. `--embed` featurizes every molecule once, RDKit
+ETKDG conformer and all, and caches one 720-d vector per molecule in
+`data/monroe_embeddings.npz`. All 7,608 molecules took 32 seconds on an RTX 5070
+Ti. Each fold then hands TabPFN the training embeddings with their labels and
+reads the test predictions out of one forward pass. All 225 folds took 14
+minutes.
+
+The downstream head is the authors' `fit_predict_tabpfn` at their default
+ensemble settings. The one choice made here is `output_type="mean"`, TabPFN's
+default and the one their own OpenADMET example uses. Their benchmark code
+switches to `"median"` for tasks scored by MAE, which is right when MAE is the
+only metric. Here one set of predictions has to serve R squared, Spearman, and
+MAE together.
+
+TabPFN v3 weights are licence gated. Register at
+[ux.priorlabs.ai](https://ux.priorlabs.ai), accept the `tabpfn-3` licence on the
+Licenses tab, and put the API key in `TABPFN_TOKEN`. TabPFN v2 is not a
+substitute. It caps at 500 features and Monroe hands it 720.
+
+A disclosure. Monroe's authors have run their model on this data set. Their
+repository ships a notebook that predicts the untransformed ExpansionRx
+measurements and compares the result against OpenADMET's CheMeleon baseline. The
+pre-training corpus was screened by InChIKey against the test sets of the
+benchmarks they report, which do not include this one. The folds, the transform,
+and the test set here are ours, and no Monroe hyperparameter was tuned on them.
+The model was still published with these molecules in view in a way ChemProp and
+LightGBM were not.
+
 ## Files
 
 | Path | What it is |
@@ -191,13 +249,14 @@ time-slice the GPU. One process at a time is the right call.
 | `02_run_lightgbm.py` | the LightGBM arm |
 | `03_run_chemprop.py` | the three ChemProp arms, including CheMeleon |
 | `08_run_megacl.py` | the MEGA-CL arm |
+| `09_run_monroe.py` | the Monroe arm, embedding cache and in-context fits |
 | `04_collect_metrics.py` | predictions to per-fold R², Spearman ρ, and MAE |
 | `05_report.py` | Tukey plots, paired plots, boxplots, summary tables |
 | `06_build_page.py` | the standalone HTML report |
 | `07_spearman_table_image.py` | metric tables as images |
 | `model_comparison.py` | Tukey helpers |
 | `PROMPTS.md` | the prompts this analysis was built from |
-| `results/fold_metrics.csv` | 1,125 rows, one per endpoint, method, repeat, and fold |
+| `results/fold_metrics.csv` | 1,350 rows, one per endpoint, method, repeat, and fold |
 | `results/predictions_all.parquet` | every retained prediction |
 | `results/tables/` | summary and head-to-head tables |
 
@@ -220,15 +279,22 @@ changed.
    [doi:10.1021/acs.jcim.6c01546](https://doi.org/10.1021/acs.jcim.6c01546).
    Introduces CheMeleon. Preprint at
    [arXiv:2506.15792](https://arxiv.org/abs/2506.15792).
-3. Jin, T.; Jin, K.; Li, Y.; et al. MEGA-CL: A Molecular Foundation Model for
+3. Banaszewski, B.; Fitzgibbon, A. W. Monroe: A Molecular Foundation Model for
+   In-Context Probabilistic Inference. Preprint, 2026.
+   [arXiv:2608.18982](https://arxiv.org/abs/2608.18982). Code and weights at
+   [github.com/blazejba/monroe](https://github.com/blazejba/monroe).
+4. Hollmann, N.; Müller, S.; Purucker, L.; et al. Accurate Predictions on Small
+   Data with a Tabular Foundation Model. *Nature* 2025, 637 (8045), 319-326.
+   [doi:10.1038/s41586-024-08328-6](https://doi.org/10.1038/s41586-024-08328-6)
+5. Jin, T.; Jin, K.; Li, Y.; et al. MEGA-CL: A Molecular Foundation Model for
    Generalizable ADMET Prediction through Graph External Attention and
    Contrastive Learning. Preprint, 2026.
    [arXiv:2607.24314](https://arxiv.org/abs/2607.24314)
-4. Ash, J. R.; Wognum, C.; Rodríguez-Pérez, R.; et al. Practically Significant
+6. Ash, J. R.; Wognum, C.; Rodríguez-Pérez, R.; et al. Practically Significant
    Method Comparison Protocols for Machine Learning in Small Molecule Drug
    Discovery. *J. Chem. Inf. Model.* 2025, 65 (18), 9398-9411.
    [doi:10.1021/acs.jcim.5c01609](https://doi.org/10.1021/acs.jcim.5c01609)
-5. BitBIRCH-Lean, the clustering used for the `cluster` column.
+7. BitBIRCH-Lean, the clustering used for the `cluster` column.
    [github.com/mqcomplab/bblean](https://github.com/mqcomplab/bblean)
 
 ## Citing the data
