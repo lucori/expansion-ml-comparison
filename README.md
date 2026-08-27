@@ -1,6 +1,6 @@
 # expansion-ml-comparison
 
-Six machine learning methods, nine ADME and physicochemical endpoints, 25
+Seven machine learning methods, nine ADME and physicochemical endpoints, 25
 replicate models each, all scored on the same held-out test set.
 
 The question is whether a graph neural network earns its keep against a
@@ -34,6 +34,7 @@ panel for that reason.
 | `chemeleon` | the same D-MPNN, message passing initialised from CheMeleon | one model per assay family |
 | `megacl` | MEGA-CL, fine-tuned from the authors' pre-trained checkpoint | one model per endpoint |
 | `monroe` | Monroe's frozen encoder plus TabPFN, no downstream training | one in-context fit per endpoint |
+| `moljepa` | Mol-JEPA's frozen multimodal encoder plus TabICL, likewise | one in-context fit per endpoint |
 
 The three assay families are physicochemical and tissue binding (LogD, LogS,
 MPPB, MBPB, MGMB), microsomal stability (HLM, MLM), and Caco-2 permeability
@@ -52,6 +53,7 @@ Twenty-seven combinations in total, from nine endpoints and three metrics.
 | ChemProp multi-task | 0 | 4 | 23 |
 | LightGBM + Morgan | 0 | 0 | 27 |
 | MEGA-CL | 0 | 0 | 27 |
+| Mol-JEPA + TabICL | 0 | 0 | 27 |
 
 Monroe takes 16 of 27 and ties on two more. CheMeleon takes the other 11.
 Nothing else is best on a single combination.
@@ -67,9 +69,13 @@ measurements, single-task ChemProp is statistically tied with the best. Given
 enough data, the model learns a representation as good as the one it would have
 been handed.
 
-MEGA-CL is best on nothing and tied with the best on nothing. Pre-training on
-100 million molecules is not by itself worth anything here. The benefit belongs
-to a particular pre-trained model, not to pre-training as an idea.
+MEGA-CL and Mol-JEPA are best on nothing and tied with the best on nothing, and
+both are pre-trained foundation models. The benefit belongs to a particular
+pre-trained model, not to pre-training as an idea.
+
+For Mol-JEPA the head is not the explanation. Running the same frozen embeddings
+through TabPFN instead of TabICL moves it by 0.013 R squared, against a 0.18 gap
+to Monroe. The difference is the representation.
 
 ## Evaluation protocol
 
@@ -77,8 +83,8 @@ The `ds` column of the data file fixes a train and test split. The 25 replicates
 come from five repeats of a five-fold `GroupKFold` over the training molecules,
 grouped by `cluster`. Each fold fits on four fifths of the training set,
 early-stops on the held-out fifth where there is a training loop to stop, and is
-scored on the same untouched test set. LightGBM and Monroe have no early
-stopping to do, so they use the four fifths and ignore the rest.
+scored on the same untouched test set. LightGBM, Monroe, and Mol-JEPA have no
+early stopping to do, so they use the four fifths and ignore the rest.
 
 Every method sees identical training molecules in every fold. A difference in
 the metrics is a difference in the method.
@@ -143,8 +149,8 @@ have a measurement for that assay, from 431 rows for `LOG_MGMB` up to 7,309 for
 
 ### From the stored predictions, about a minute
 
-Every prediction from all 1,050 fold models is in
-`results/predictions_all.parquet`, 1,610,700 rows. The figures, tables, and report rebuild from it without
+Every prediction from all 1,275 fold models is in
+`results/predictions_all.parquet`, 1,879,150 rows. The figures, tables, and report rebuild from it without
 retraining anything.
 
 ```bash
@@ -166,6 +172,8 @@ python 03_run_chemprop.py             # 150 runs, about 20 hours
 python 08_run_megacl.py               # 225 runs, see below
 python 09_run_monroe.py --embed       # embed every molecule once, seconds
 python 09_run_monroe.py               # 225 in-context fits, about 14 minutes
+python 10_run_moljepa.py --embed      # embed every molecule once, seconds
+python 10_run_moljepa.py              # 225 in-context fits, about 15 minutes
 ```
 
 Each script skips any fold whose prediction file already exists, so all of them
@@ -173,7 +181,7 @@ can be stopped and restarted. Use `--endpoint`, `--repeat`, and `--fold` to run
 a subset.
 
 Timings are from an M-series Mac for LightGBM and ChemProp, and from an RTX 5070
-Ti for MEGA-CL and Monroe.
+Ti for MEGA-CL, Monroe, and Mol-JEPA.
 
 ### Reproducing the MEGA-CL arm
 
@@ -239,6 +247,53 @@ and the test set here are ours, and no Monroe hyperparameter was tuned on them.
 The model was still published with these molecules in view in a way ChemProp and
 LightGBM were not.
 
+### Reproducing the Mol-JEPA arm
+
+`10_run_moljepa.py` pulls the checkpoint from HuggingFace on first use. It ships
+custom modeling code, so `trust_remote_code=True` is required. The weights are
+released under CC BY-NC 4.0, which is more restrictive than the rest of this
+repository.
+
+```bash
+python 10_run_moljepa.py --embed
+python 10_run_moljepa.py                 # TabICL, the arm in the report
+python 10_run_moljepa.py --head tabpfn   # the control, into results/sensitivity/
+```
+
+Pin `transformers` below 5. Under transformers 5 the model is built on the meta
+device and its Epps-Pulley buffer construction fails with a device mismatch. The
+environment used was Python 3.12 with torch 2.9.1+cu130, torch-geometric,
+transformers 4.57.6, rdkit, molfeat, tabicl 2.1.1, and tabpfn 8.3.0.
+
+Inference needs only SMILES. The fourteen modalities are a pretraining-time
+concern, and none of them, including the commercial MOE descriptors, is required
+to embed a new molecule. All 7,608 molecules took 16 seconds on an RTX 5070 Ti.
+The 512-d CLS token is cached in `data/moljepa_embeddings.npz`.
+
+TabICL is the head the authors recommend on their model card, so it is the arm
+that appears in the figures. The TabPFN head is a control that answers one
+question, how much of the gap to Monroe is the representation and how much is
+the predictor. Its predictions land in `results/sensitivity/`, deliberately
+outside `predictions/`, so `04_collect_metrics.py` cannot sweep them into the
+comparison as an eighth method.
+
+### Checking Mol-JEPA's pre-training overlap
+
+Mol-JEPA's authors evaluated on this data set too, but unlike Monroe they
+released the whole pre-training table, so the overlap can be measured rather
+than assumed.
+
+```bash
+curl -L -o metadata.csv https://huggingface.co/datasets/Flogrammer/Mol-JEPA-dataset/resolve/main/metadata.csv
+python 11_check_pretraining_overlap.py metadata.csv
+```
+
+Across all 4,663,780 rows there are no exact InChIKey matches to our 7,608
+molecules. Two rows share a connectivity block with one of ours, both from PCBA,
+and neither carries an ADME measurement. The table has columns named for the
+nine ExpansionRx endpoints, and every one of them is empty in all 4.66 million
+rows. The download is about 2 GB and the scan takes a couple of minutes.
+
 ## Files
 
 | Path | What it is |
@@ -250,13 +305,15 @@ LightGBM were not.
 | `03_run_chemprop.py` | the three ChemProp arms, including CheMeleon |
 | `08_run_megacl.py` | the MEGA-CL arm |
 | `09_run_monroe.py` | the Monroe arm, embedding cache and in-context fits |
+| `10_run_moljepa.py` | the Mol-JEPA arm, both downstream heads |
+| `11_check_pretraining_overlap.py` | joins this test set to Mol-JEPA's pre-training table |
 | `04_collect_metrics.py` | predictions to per-fold R², Spearman ρ, and MAE |
 | `05_report.py` | Tukey plots, paired plots, boxplots, summary tables |
 | `06_build_page.py` | the standalone HTML report |
 | `07_spearman_table_image.py` | metric tables as images |
 | `model_comparison.py` | Tukey helpers |
 | `PROMPTS.md` | the prompts this analysis was built from |
-| `results/fold_metrics.csv` | 1,350 rows, one per endpoint, method, repeat, and fold |
+| `results/fold_metrics.csv` | 1,575 rows, one per endpoint, method, repeat, and fold |
 | `results/predictions_all.parquet` | every retained prediction |
 | `results/tables/` | summary and head-to-head tables |
 
@@ -279,22 +336,30 @@ changed.
    [doi:10.1021/acs.jcim.6c01546](https://doi.org/10.1021/acs.jcim.6c01546).
    Introduces CheMeleon. Preprint at
    [arXiv:2506.15792](https://arxiv.org/abs/2506.15792).
-3. Banaszewski, B.; Fitzgibbon, A. W. Monroe: A Molecular Foundation Model for
+3. Rottach, F.; Schieferdecker, S.; Rudman, W.; et al. Mol-JEPA: A Multimodal
+   Joint Embedding Predictive Architecture for Molecules. Preprint, 2026.
+   [arXiv:2608.22642](https://arxiv.org/abs/2608.22642). Code, checkpoint, and
+   the full pre-training table at
+   [github.com/Boehringer-Ingelheim/mol-jepa](https://github.com/Boehringer-Ingelheim/mol-jepa).
+4. Qu, J.; Holzmüller, D.; Varoquaux, G.; Le Morvan, M. TabICL: A Tabular
+   Foundation Model for In-Context Learning on Large Data. Preprint, 2025.
+   [arXiv:2502.05564](https://arxiv.org/abs/2502.05564)
+5. Banaszewski, B.; Fitzgibbon, A. W. Monroe: A Molecular Foundation Model for
    In-Context Probabilistic Inference. Preprint, 2026.
    [arXiv:2608.18982](https://arxiv.org/abs/2608.18982). Code and weights at
    [github.com/blazejba/monroe](https://github.com/blazejba/monroe).
-4. Hollmann, N.; Müller, S.; Purucker, L.; et al. Accurate Predictions on Small
+6. Hollmann, N.; Müller, S.; Purucker, L.; et al. Accurate Predictions on Small
    Data with a Tabular Foundation Model. *Nature* 2025, 637 (8045), 319-326.
    [doi:10.1038/s41586-024-08328-6](https://doi.org/10.1038/s41586-024-08328-6)
-5. Jin, T.; Jin, K.; Li, Y.; et al. MEGA-CL: A Molecular Foundation Model for
+7. Jin, T.; Jin, K.; Li, Y.; et al. MEGA-CL: A Molecular Foundation Model for
    Generalizable ADMET Prediction through Graph External Attention and
    Contrastive Learning. Preprint, 2026.
    [arXiv:2607.24314](https://arxiv.org/abs/2607.24314)
-6. Ash, J. R.; Wognum, C.; Rodríguez-Pérez, R.; et al. Practically Significant
+8. Ash, J. R.; Wognum, C.; Rodríguez-Pérez, R.; et al. Practically Significant
    Method Comparison Protocols for Machine Learning in Small Molecule Drug
    Discovery. *J. Chem. Inf. Model.* 2025, 65 (18), 9398-9411.
    [doi:10.1021/acs.jcim.5c01609](https://doi.org/10.1021/acs.jcim.5c01609)
-7. BitBIRCH-Lean, the clustering used for the `cluster` column.
+9. BitBIRCH-Lean, the clustering used for the `cluster` column.
    [github.com/mqcomplab/bblean](https://github.com/mqcomplab/bblean)
 
 ## Citing the data

@@ -35,7 +35,7 @@ import seaborn as sns
 import config as cfg
 from model_comparison import best_method, make_tukey_plot, paired_test, tukey_groups
 
-# The questions worth asking of these six methods.
+# The questions worth asking of these seven methods.
 COMPARISONS = [
     ("chemprop", "chemeleon"),  # does the foundation model earn its keep?
     (cfg.LGBM_METHOD, "chemeleon"),  # does the GNN beat the fingerprint baseline?
@@ -45,6 +45,8 @@ COMPARISONS = [
     (cfg.MEGACL_METHOD, "chemeleon"),  # foundation model against foundation model
     ("chemeleon", cfg.MONROE_METHOD),  # the two strongest foundation models, head to head
     (cfg.LGBM_METHOD, cfg.MONROE_METHOD),  # frozen embeddings in context vs fingerprints
+    (cfg.MONROE_METHOD, cfg.MOLJEPA_METHOD),  # two frozen encoders, two in-context heads
+    ("chemeleon", cfg.MOLJEPA_METHOD),  # fine-tuned representation vs multimodal frozen one
 ]
 
 PALETTE = {
@@ -54,6 +56,7 @@ PALETTE = {
     "chemeleon": "#55A868",
     cfg.MEGACL_METHOD: "#8172B3",
     cfg.MONROE_METHOD: "#937860",
+    cfg.MOLJEPA_METHOD: "#DA8BC3",
 }
 GRID = (3, 3)
 

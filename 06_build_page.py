@@ -27,6 +27,7 @@ METHOD_COLOR = {
     "chemeleon": "#55A868",
     "megacl": "#8172B3",
     "monroe": "#937860",
+    "moljepa": "#DA8BC3",
 }
 SHORT = {
     "lgbm": "LightGBM",
@@ -35,6 +36,7 @@ SHORT = {
     "chemeleon": "CheMeleon",
     "megacl": "MEGA-CL",
     "monroe": "Monroe",
+    "moljepa": "Mol-JEPA",
 }
 
 
@@ -226,6 +228,26 @@ REFERENCES = [
         '<a href="https://github.com/blazejba/monroe">github.com/blazejba/monroe</a>.',
         "https://arxiv.org/abs/2608.18982",
         "arXiv:2608.18982",
+    ),
+    (
+        "moljepa",
+        "Rottach, F.; Schieferdecker, S.; Rudman, W.; <i>et al.</i> ",
+        "Mol-JEPA: A Multimodal Joint Embedding Predictive Architecture for Molecules.",
+        "Preprint, 2026. Masks whole molecular modalities and predicts their latents "
+        "rather than augmenting the structure. Code, checkpoint and the full "
+        "pre-training table at "
+        '<a href="https://github.com/Boehringer-Ingelheim/mol-jepa">'
+        "github.com/Boehringer-Ingelheim/mol-jepa</a>.",
+        "https://arxiv.org/abs/2608.22642",
+        "arXiv:2608.22642",
+    ),
+    (
+        "tabicl",
+        "Qu, J.; Holzmüller, D.; Varoquaux, G.; Le Morvan, M. ",
+        "TabICL: A Tabular Foundation Model for In-Context Learning on Large Data.",
+        "Preprint, 2025.",
+        "https://arxiv.org/abs/2502.05564",
+        "arXiv:2502.05564",
     ),
     (
         "tabpfn",
@@ -420,7 +442,7 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         '<div class="wrap">',
         '<p class="eyebrow">5×5 cross validation · expansion data set</p>',
         "<h1>Does the graph network earn its keep?</h1>",
-        '<p class="lede">Six modelling approaches, nine ADME and physicochemical endpoints, '
+        '<p class="lede">Seven modelling approaches, nine ADME and physicochemical endpoints, '
         "25 replicate models each, all scored on the same held-out test set. A plain graph "
         "network is <em>not</em> reliably better than a fingerprint baseline. What makes it "
         "better is everything bolted on around it — and the strongest of those props does no "
@@ -447,14 +469,15 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "the most measurements, where single-task ChemProp is statistically tied with the "
         "best on all three metrics. Given enough data, the model learns a representation as "
         "good as the one it would have been handed.</p>",
-        "<p>The other end of the table is just as clean. LightGBM and MEGA-CL are best on "
-        "nothing and tied with the best on nothing, across all 27 combinations. Being "
-        "pre-trained on 100 million molecules is not by itself worth anything here.</p>",
+        "<p>The other end of the table is just as clean. LightGBM, MEGA-CL and Mol-JEPA "
+        "are best on nothing and tied with the best on nothing, across all 27 "
+        "combinations. Two of those three are pre-trained foundation models. Pre-training "
+        "is not by itself worth anything here.</p>",
         '<div class="panel howto">'
         "<h3>How to read the Tukey plots</h3>"
         "<p>Each bar is one method's mean over its 25 folds. The whiskers are a "
         "confidence interval widened to cover every pairwise comparison in the panel "
-        "at once, which is what stops six methods and three metrics from "
+        "at once, which is what stops seven methods and three metrics from "
         "manufacturing a winner by chance.</p>"
         "<ul>"
         '<li><b class="k-best">Blue</b> is the method with the best mean. Two dashed '
@@ -568,6 +591,49 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "in view in a way ChemProp and LightGBM were not, and that is worth knowing when "
         "reading the two Caco-2 panels.</p>"
         "</div>",
+        "<h2>Question 6 — does adding modalities beat adding scale?</h2>",
+        f'<p>Mol-JEPA{ref("moljepa")} is the same shape of arm as Monroe and a different bet '
+        "about what a molecule is. Instead of augmenting a structure and asking for matching "
+        "views, it collects fourteen <i>modalities</i> of the same molecule — graph, ECFP, MOE "
+        "descriptors, xTB and DFT calculations, embeddings borrowed from five other pre-trained "
+        "models, and experimental ChEMBL, PCBA and TDC label vectors — masks whole modalities "
+        "out, and trains a transformer to predict the missing latents from the ones that "
+        "remain. The idea is that a molecule is defined by the company it keeps, not by a "
+        "perturbation of its own graph. Only structure is needed at inference. The 45.4 M "
+        "parameter encoder is frozen here, every molecule becomes one 512-d CLS token, and "
+        f'TabICL{ref("tabicl")} predicts in context, which is what the authors recommend.</p>',
+        "<p>It is best on nothing and tied with the best on nothing. Monroe beats it on all "
+        "nine endpoints and all three metrics, and on most of them it wins all 25 folds. The "
+        "mean R² gap is 0.18.</p>",
+        h2h_table(h2h, "monroe", "moljepa"),
+        figure("paired_monroe_vs_moljepa_r2",
+               "Monroe against Mol-JEPA, paired by fold. Two frozen encoders, two in-context "
+               "heads, one representation clearly ahead."),
+        "<p>The obvious objection is the head, since Monroe uses TabPFN and this arm uses "
+        "TabICL. So the same embeddings were run through TabPFN at Monroe's settings. Across "
+        "the 225 folds that moves Mol-JEPA by 0.013 R² and 0.013 Spearman ρ — detectable, at "
+        "p = 0.003 and 3 × 10⁻¹⁰, and about a fourteenth of the distance to Monroe. The gap "
+        "is the representation, not the predictor bolted onto it.</p>",
+        "<p>None of which makes it a bad model. On Caco-2 permeability it reaches R² 0.135 "
+        "where LightGBM manages −0.014 and MEGA-CL −0.747, and on LOG_MGMB, the smallest "
+        "endpoint in the study, it reaches 0.503 against CheMeleon's 0.642. It is a "
+        "respectable model that happens to be in a study with two better ones.</p>",
+        '<div class="panel howto">'
+        "<h3>Checking the disclosure</h3>"
+        "<p>Mol-JEPA's authors also evaluated on this data set, so the caveat raised for "
+        "Monroe applies here too. The difference is that here it can be checked. They "
+        "released the entire pre-training table, 4,663,780 rows, with an InChIKey for every "
+        "molecule.</p>"
+        "<p>Joining our 7,608 molecules to it gives <b>no exact key matches at all</b>. Two "
+        "molecules share a connectivity block with one of ours, both from PubChem BioAssay, "
+        "and neither carries an ADME measurement. The table does have columns named for the "
+        "nine ExpansionRx endpoints, but every one of them is empty across all 4.66 million "
+        "rows. Whatever this model saw in pre-training, it was not these molecules and it "
+        "was not these labels.</p>"
+        "<p>The check is <code>11_check_pretraining_overlap.py</code> in the repository. "
+        "Monroe's pre-training corpus is not published as a table, so the same check cannot "
+        "be run there.</p>"
+        "</div>",
         "<h2>Ranking is healthier than R²</h2>",
         "<p>Several endpoints post R² at or below zero while ranking test compounds "
         "perfectly respectably. The test set is genuinely shifted from the training set — "
@@ -582,8 +648,8 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "That makes it the fairest of the three here, because it is unmoved by the label "
         "shift that drags R² below zero. The ordering barely changes. Monroe has the "
         "lowest error on five of nine endpoints and CheMeleon on the other four, split the "
-        "same way as before: metabolism and permeability against binding. LightGBM and "
-        "MEGA-CL are significantly worse than the best on all nine.</p>",
+        "same way as before: metabolism and permeability against binding. LightGBM, "
+        "MEGA-CL and Mol-JEPA are significantly worse than the best on all nine.</p>",
         '<div class="panel howto">'
         "<h3>What a log10(x+1) MAE is worth</h3>"
         "<p>The <code>+1</code> is there because six of the nine endpoints report zeros "
@@ -648,8 +714,12 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         f'and TabPFN{ref("tabpfn")} predicts each endpoint in context from that fold\'s training '
         "embeddings. Nothing is fitted by gradient descent, so the held-out fifth goes "
         "unused, exactly as it does for LightGBM.</li>"
+        f'<li><b>Mol-JEPA + TabICL</b>{ref("moljepa")} — the authors\' pre-trained encoder, '
+        "frozen. One 512-d CLS token per molecule, then "
+        f'TabICL{ref("tabicl")} in context, which is what their model card recommends. '
+        "A TabPFN head was run over the same embeddings as a control.</li>"
         "</ul>",
-        '<p class="repo">Every script, the data set and all 1,610,700 predictions '
+        '<p class="repo">Every script, the data set and all 1,879,150 predictions '
         'are at <a href="https://github.com/PatWalters/expansion-ml-comparison">'
         'github.com/PatWalters/expansion-ml-comparison</a>. The figures and tables '
         'on this page rebuild from the stored predictions in about a minute, with '

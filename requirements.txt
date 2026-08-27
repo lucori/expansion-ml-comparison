@@ -18,8 +18,10 @@ pingouin==0.6.1
 # Only needed by 00_cluster.py, which regenerates the cluster column.
 bblean==0.10.3
 
-# The MEGA-CL arm (08_run_megacl.py) and the Monroe arm (09_run_monroe.py) each
-# run in their own environment. See "Reproducing the MEGA-CL arm" and
-# "Reproducing the Monroe arm" in the README. Monroe's was Python 3.12 with
-# torch==2.9.1+cu130, torch-geometric, the monroe package installed from its
-# checkout, and tabpfn==8.3.0.
+# The MEGA-CL, Monroe and Mol-JEPA arms each run in their own environment. See
+# the matching "Reproducing the ... arm" sections in the README.
+#   Monroe    Python 3.12, torch==2.9.1+cu130, torch-geometric, the monroe
+#             package installed from its checkout, tabpfn==8.3.0.
+#   Mol-JEPA  the same, with transformers==4.57.6 (transformers 5 builds the
+#             model on the meta device and fails), molfeat and tabicl==2.1.1
+#             in place of the monroe package.

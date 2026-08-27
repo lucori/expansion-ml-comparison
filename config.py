@@ -12,6 +12,8 @@ Six modelling approaches are compared on the nine endpoints in
   megacl       MEGA-CL fine-tuned from the authors' checkpoint (arXiv 2607.24314)
   monroe       Monroe's frozen encoder plus TabPFN in context, nothing trained
                downstream (arXiv 2608.18982)
+  moljepa      Mol-JEPA's frozen multimodal encoder plus TabICL, likewise nothing
+               trained downstream (arXiv 2608.22642)
 
 The chemprop side of the pipeline follows the setup in
 ~/software/applicability/UNIQUE/scripts/config.py: the same endpoint groups, the
@@ -45,6 +47,9 @@ SCRATCH_DIR = PROJECT_DIR / "scratch"  # chemprop model dirs, deleted after use
 
 FIGURE_DIR = RESULTS_DIR / "figures"
 TABLE_DIR = RESULTS_DIR / "tables"
+# Control runs that are not methods in the comparison. Kept out of PRED_DIR so
+# 04_collect_metrics.py does not sweep them into the figures.
+SENSITIVITY_DIR = RESULTS_DIR / "sensitivity"
 
 # The cleaned data set: the raw file minus unparseable SMILES and rows with no
 # measured endpoint, with the fold assignments joined on. Written by step 1.
@@ -54,6 +59,8 @@ FINGERPRINT_NPY = DATA_DIR / "morgan_counts.npy"
 # One 720-d Monroe embedding per molecule, in master.csv row order. Computed once
 # by 09_run_monroe.py --embed and reused by all 225 of its folds.
 MONROE_NPZ = DATA_DIR / "monroe_embeddings.npz"
+# One 512-d Mol-JEPA CLS token per molecule, same convention.
+MOLJEPA_NPZ = DATA_DIR / "moljepa_embeddings.npz"
 
 PREDICTIONS_PARQUET = RESULTS_DIR / "predictions_all.parquet"
 FOLD_METRICS_CSV = RESULTS_DIR / "fold_metrics.csv"
@@ -146,6 +153,13 @@ MEGACL_METHOD = "megacl"
 # exactly rather than the st_ fold files, which amounts to the same molecules.
 MONROE_METHOD = "monroe"
 
+# Mol-JEPA (arXiv 2608.22642) is the same shape of arm as Monroe: a frozen
+# multimodal encoder, one 512-d CLS token per molecule, and a tabular in-context
+# model on top. The head is TabICL, which is what the authors recommend on their
+# model card. 10_run_moljepa.py also runs a TabPFN head as a control, so the
+# gap against Monroe can be split into representation and head.
+MOLJEPA_METHOD = "moljepa"
+
 METHOD_LABELS = {
     LGBM_METHOD: "LightGBM + Morgan",
     "chemprop_st": VARIANTS["chemprop_st"]["label"],
@@ -153,6 +167,7 @@ METHOD_LABELS = {
     "chemeleon": VARIANTS["chemeleon"]["label"],
     MEGACL_METHOD: "MEGA-CL",
     MONROE_METHOD: "Monroe + TabPFN",
+    MOLJEPA_METHOD: "Mol-JEPA + TabICL",
 }
 METHODS = list(METHOD_LABELS)
 
@@ -281,5 +296,6 @@ def pred_csv(method: str, name: str, repeat: int, fold: int) -> Path:
 
 
 def ensure_dirs() -> None:
-    for path in (DATA_DIR, FOLD_DIR, PRED_DIR, RESULTS_DIR, LOG_DIR, FIGURE_DIR, TABLE_DIR):
+    for path in (DATA_DIR, FOLD_DIR, PRED_DIR, RESULTS_DIR, LOG_DIR, FIGURE_DIR, TABLE_DIR,
+                 SENSITIVITY_DIR):
         path.mkdir(parents=True, exist_ok=True)

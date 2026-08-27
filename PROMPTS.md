@@ -2,7 +2,7 @@
 
 The prompts that shaped this analysis and the report that came out of it, in order.
 
-The work ran as one Claude Code session against the project directory, from 15 to 26 August 2026. These 20 prompts are what a human typed. Everything else, the scripts, the fold files, the 1,050 fold models and the report, came out of them.
+The work ran as one Claude Code session against the project directory, from 15 to 26 August 2026. These 21 prompts are what a human typed. Everything else, the scripts, the fold files, the 1,275 fold models and the report, came out of them.
 
 ## How this list was made
 
@@ -107,11 +107,11 @@ Turning the results into something publishable.
 > How can I fix the one check worth mentioning?
 
 
-## Reading the transform, and a sixth arm
+## Reading the transform, and two more arms
 
 *26 August 2026*
 
-Two questions about the log transform, then a new paper.
+Two questions about the log transform, then two new papers, five days apart.
 
 **18.**
 
@@ -124,6 +124,10 @@ Two questions about the log transform, then a new paper.
 **20.**
 
 > There is a new paper, monroe_paper.pdf, in this directory. Let's add that one to the analysis. Remember that we'll run the actual analysis on apollo, which has a GPU.
+
+**21.**
+
+> Ok let's now incorporate the method described in Mol_JEPA.pdf.
 
 
 ## Notes on reading these
@@ -139,6 +143,10 @@ Prompt 17 asks for a fix to a caveat raised in an answer rather than in a prompt
 Prompt 18 is a question, not an instruction, and it is listed because the answer changed the report. Checking it against the upstream data turned up an offset the report had described wrongly, and produced the MAE caveat panel. Prompt 19 supplied the reason for the offset, which is now recorded alongside it.
 
 Prompt 20 carries one decision that is not in the text. Monroe adapts to a new endpoint through TabPFN, and its published numbers use TabPFN v3, whose weights sit behind a licence. Asked whether to use the gated v3 or the open v2, the answer was v3. That turned out to be the only workable choice anyway: v2 accepts at most 500 features and Monroe hands it 720.
+
+Prompt 21 carries a decision of the same kind. Mol-JEPA's frozen embeddings need a downstream predictor, and the paper tries several. Asked which to use, the answer was to run the authors' own choice as the arm and a second one as a control. That control is what makes it possible to say that the gap to Monroe is the representation and not the head.
+
+A follow-up in the same exchange pointed at the HuggingFace dataset. That turned out to matter more than a convenience: the authors released the whole pre-training table, which is what `11_check_pretraining_overlap.py` reads.
 
 This file was itself asked for, and then revised, by three further prompts. They are not listed above, since they produced the file rather than the analysis.
 
