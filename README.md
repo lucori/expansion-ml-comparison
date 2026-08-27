@@ -3,11 +3,14 @@
 Seven machine learning methods, nine ADME and physicochemical endpoints, 25
 replicate models each, all scored on the same held-out test set.
 
-The question is whether a graph neural network earns its keep against a
-fingerprint baseline. The short answer is that a plain graph network does not.
-What makes it win is pre-training or multi-task transfer. The strongest method
-here does no downstream training at all. It freezes a pre-trained encoder and
-predicts each endpoint in context.
+Four of the seven are pre-trained foundation models. Two of those four win
+everything between them, and the line between them runs along the assay rather
+than the amount of data. The other two win nothing at all.
+
+A plain graph network is not reliably better than a fingerprint baseline either.
+What makes it win is pre-training or multi-task transfer, and the method that
+wins most does no downstream training whatsoever. It freezes a pre-trained
+encoder and predicts each endpoint in context.
 
 ![Tukey HSD on R squared](results/figures/tukey_r2.png)
 

@@ -437,17 +437,17 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
 """
 
     parts = [
-        "<title>Five ways to model nine ADME endpoints</title>",
+        "<title>Seven ways to model nine ADME endpoints</title>",
         f"<style>{css}</style>",
         '<div class="wrap">',
         '<p class="eyebrow">5×5 cross validation · expansion data set</p>',
-        "<h1>Does the graph network earn its keep?</h1>",
+        "<h1>Which foundation model, and for which assay?</h1>",
         '<p class="lede">Seven modelling approaches, nine ADME and physicochemical endpoints, '
-        "25 replicate models each, all scored on the same held-out test set. A plain graph "
-        "network is <em>not</em> reliably better than a fingerprint baseline. What makes it "
-        "better is everything bolted on around it — and the strongest of those props does no "
-        "downstream training at all. It freezes a pre-trained encoder and predicts each "
-        "endpoint in context.</p>",
+        "25 replicate models each, all scored on the same held-out test set. Four of the "
+        "seven are pre-trained foundation models. Two of those four win everything between "
+        "them, and the line between them runs along the <em>assay</em> rather than the "
+        "amount of data. The other two win nothing at all — and the model that wins most "
+        "does no downstream training whatsoever.</p>",
         '<div class="facts">'
         f'<div class="fact"><b>{n_methods}</b><span>methods</span></div>'
         f'<div class="fact"><b>{len(cfg.TARGET_COLS)}</b><span>endpoints</span></div>'
