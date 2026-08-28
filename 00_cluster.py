@@ -4,10 +4,8 @@ The 651 clusters group the cross-validation folds. No molecule family straddles
 the fit/validation boundary, so a fold measures generalisation to new chemistry
 rather than memorisation of a series.
 
-Clustering is BitBIRCH-Lean at its default settings, following the best-practices
-notebook at https://github.com/mqcomplab/bblean. The threshold is not a free
-parameter. It is estimated from the data as the mean iSIM Jaccard-Tanimoto
-similarity plus four standard deviations, measured over a stratified sample.
+Clustering is BitBIRCH-Lean at its default settings, in `clustering.py`, which
+the Biogen preparation script uses as well.
 
 Running this script on the shipped CSV reproduces the stored labels exactly
 (adjusted Rand index 1.0), so the column is a derived quantity, not a fixture.
@@ -18,48 +16,10 @@ Running this script on the shipped CSV reproduces the stored labels exactly
 
 import argparse
 
-import numpy as np
 import pandas as pd
 
 import config as cfg
-
-# Defaults from the bblean best-practices notebook.
-N_FEATURES = 2048
-FP_KIND = "ecfp4"
-N_SAMPLES_FOR_STD = 50
-STD_MULTIPLIER = 4
-BRANCHING_FACTOR = 50
-RECLUSTER_ITERATIONS = 5
-
-
-def assign_clusters(smiles: pd.Series) -> np.ndarray:
-    """Cluster ids for a series of SMILES, one per row, in input order."""
-    import bblean
-    import bblean.similarity as isim
-
-    fps = bblean.fps_from_smiles(smiles, pack=True, n_features=N_FEATURES, kind=FP_KIND)
-
-    # The threshold comes from the similarity distribution of this data set, so a
-    # different data set gets a different threshold rather than a borrowed one.
-    average_sim = isim.jt_isim_packed(fps)
-    sample = isim.jt_stratified_sampling(fps, n_samples=N_SAMPLES_FOR_STD)
-    sim_matrix = isim.jt_sim_matrix_packed(fps[sample])
-    sim_matrix = sim_matrix[~np.eye(sim_matrix.shape[0], dtype=bool)]  # drop self-similarity
-    std = float(np.std(sim_matrix))
-
-    tree = bblean.BitBirch(
-        branching_factor=BRANCHING_FACTOR,
-        threshold=average_sim + STD_MULTIPLIER * std,
-        merge_criterion="diameter",
-    )
-    tree.fit(fps)
-    tree.recluster_inplace(
-        iterations=RECLUSTER_ITERATIONS,
-        extra_threshold=std,
-        shuffle=False,
-        verbose=False,
-    )
-    return np.asarray(tree.get_assignments())
+from clustering import assign_clusters
 
 
 def main() -> None:

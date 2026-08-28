@@ -1,20 +1,22 @@
 #!/usr/bin/env python
 """Step 11: is this test set inside Mol-JEPA's pre-training data?
 
-Two of the methods here were published by groups that used the ExpansionRx
+Several of the methods here were published by groups that used these
 measurements as an evaluation set, so the obvious question is whether any of
 these molecules were also seen during pre-training. Mol-JEPA is the one where
 the question can actually be answered: the authors released the whole
 pre-training table, 4.66 M rows, as `metadata.csv` in their HuggingFace dataset.
+It even has a column for every endpoint of both data sets used here.
 
 This script joins our molecules to it on InChIKey and reports three things:
 an exact-key overlap, a looser overlap on the 14-character connectivity block
 (so a difference in protonation or stereo layer cannot hide a match, and their
 pipeline does normalise protonation to pH 7), and whether any row in the table
-carries a value for one of the nine ExpansionRx endpoints.
+carries a value for one of the active data set's endpoints.
 
     curl -L -o metadata.csv https://huggingface.co/datasets/Flogrammer/Mol-JEPA-dataset/resolve/main/metadata.csv
     python 11_check_pretraining_overlap.py metadata.csv
+    ADME_DATASET=biogen python 11_check_pretraining_overlap.py metadata.csv
 
 The file is about 2 GB, so it is streamed in chunks and only the handful of
 columns that matter are parsed.
@@ -31,20 +33,35 @@ import config as cfg
 
 RDLogger.DisableLog("rdApp.*")
 
-# The label columns in metadata.csv whose names match the ExpansionRx endpoints.
-EXPANSION_LABELS = [
-    "LogD",
-    "KSOL",
-    "HLM CLint",
-    "MLM CLint",
-    "Caco-2 Permeability Papp A",
-    "Caco-2 Permeability Efflux",
-    "MPPB",
-    "MBPB",
-    "MGMB",
-]
+# metadata.csv carries a label column for each endpoint of both data sets, named
+# in the source's own style rather than ours. Checking the right ones matters:
+# the Biogen endpoints reach the table through TDC, so their columns existing at
+# all is the reason this script is worth running.
+LABEL_COLUMNS = {
+    "expansion": [
+        "LogD",
+        "KSOL",
+        "HLM CLint",
+        "MLM CLint",
+        "Caco-2 Permeability Papp A",
+        "Caco-2 Permeability Efflux",
+        "MPPB",
+        "MBPB",
+        "MGMB",
+    ],
+    "biogen": [
+        "solubility_ph_6_8",
+        "hlm_clint",
+        "rlm_clint",
+        "mdr1_mdck_er",
+        "plasma_protein_binding_human",
+        "plasma_protein_binding_rat",
+    ],
+}
 
-META_COLUMNS = ["inchi_key", "dataset", "is_benchmark", "provided_split"] + EXPANSION_LABELS
+LABELS = LABEL_COLUMNS[cfg.DATASET]
+
+META_COLUMNS = ["inchi_key", "dataset", "is_benchmark", "provided_split"] + LABELS
 
 CHUNK_ROWS = 200_000
 
@@ -82,7 +99,7 @@ def scan(path: Path, exact_keys: dict, skeletons: dict):
         if len(close):
             near.append(close)
 
-        present = [c for c in EXPANSION_LABELS if c in chunk.columns]
+        present = [c for c in LABELS if c in chunk.columns]
         if present:
             labelled += int(chunk[present].notna().any(axis=1).sum())
 
@@ -102,8 +119,8 @@ def describe(label: str, frame: pd.DataFrame) -> None:
         if column in frame.columns:
             counts = frame[column].value_counts(dropna=False).to_dict()
             print(f"{column}: {counts}")
-    present = {c: int(frame[c].notna().sum()) for c in EXPANSION_LABELS if c in frame.columns}
-    print(f"rows carrying an ExpansionRx label: {present}")
+    present = {c: int(frame[c].notna().sum()) for c in LABELS if c in frame.columns}
+    print(f"rows carrying a {cfg.ACTIVE.label} label: {present}")
 
 
 def main() -> None:
@@ -126,7 +143,7 @@ def main() -> None:
     print(f"\nscanned {rows:,} rows of {args.metadata.name}")
     print(f"exact InChIKey matches:     {len(matched)}")
     print(f"same-skeleton-only matches: {len(close)}")
-    print(f"rows anywhere in the table carrying an ExpansionRx label: {labelled:,}")
+    print(f"rows anywhere in the table carrying a {cfg.ACTIVE.label} label: {labelled:,}")
     describe("exact", matched)
     describe("same skeleton", close)
 

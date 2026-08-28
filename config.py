@@ -31,19 +31,108 @@ molecules in every fold, so a difference in the metrics is a difference in the
 method.
 """
 
+import os
+from dataclasses import dataclass
 from pathlib import Path
+
+# --- data sets -----------------------------------------------------------
+# The same seven methods and the same protocol are run over two collections.
+# Which one is active is read from the environment once, at import, so every
+# script picks it up without threading a flag through its internals:
+#
+#     python 02_run_lightgbm.py                      # expansion, the default
+#     ADME_DATASET=biogen python 02_run_lightgbm.py  # the Biogen set
+#
+# Everything a data set needs to differ in lives here. Paths are namespaced by
+# name, so the two never write into each other's folds or predictions.
+
+
+@dataclass(frozen=True)
+class DataSet:
+    """One collection of molecules and endpoints, and how to group them."""
+
+    name: str
+    raw: str                       # the source table, at the project root
+    label: str                     # how the report names it
+    targets: list[str]
+    groups: dict[str, list[str]]
+
+    @property
+    def group_of(self) -> dict[str, str]:
+        return {t: g for g, ts in self.groups.items() for t in ts}
+
+
+DATASETS = {
+    # Nine endpoints from the OpenADMET-ExpansionRx blind challenge, put on a
+    # log10(x+1) scale. The `ds` column ships with the file.
+    "expansion": DataSet(
+        name="expansion",
+        raw="expansion_log_scaled.csv",
+        label="ExpansionRx",
+        targets=[
+            "LogD",
+            "LogS",
+            "LOG_HLM",
+            "LOG_MLM",
+            "LOG_Caco_AB",
+            "LOG_Caco_Efflux",
+            "LOG_MPPB",
+            "LOG_MBPB",
+            "LOG_MGMB",
+        ],
+        groups={
+            "physchem_binding": ["LogD", "LogS", "LOG_MPPB", "LOG_MBPB", "LOG_MGMB"],
+            "metabolism": ["LOG_HLM", "LOG_MLM"],
+            "permeability": ["LOG_Caco_AB", "LOG_Caco_Efflux"],
+        },
+    ),
+    # Six endpoints on 3,521 commercially sourced compounds, released by Biogen
+    # (Fang et al., J. Chem. Inf. Model. 2023). Already log-transformed at
+    # source. It carries no train/test split, so 00b_prepare_biogen.py builds
+    # one the same way the rest of the pipeline splits folds: whole BitBIRCH
+    # clusters held out, to the same 30% test fraction the ExpansionRx file has.
+    "biogen": DataSet(
+        name="biogen",
+        raw="biogen_adme_3521.csv",
+        label="Biogen ADME",
+        targets=[
+            "LOG_SOL",
+            "LOG_HLM",
+            "LOG_RLM",
+            "LOG_MDR1_ER",
+            "LOG_HPPB",
+            "LOG_RPPB",
+        ],
+        groups={
+            # One endpoint on its own is a degenerate multitask group: for
+            # permeability the multitask arm is the single-task arm with a
+            # different name. Said plainly in the report rather than hidden by
+            # folding MDR1-MDCK efflux in with assays it has nothing to do with.
+            "physchem_binding": ["LOG_SOL", "LOG_HPPB", "LOG_RPPB"],
+            "metabolism": ["LOG_HLM", "LOG_RLM"],
+            "permeability": ["LOG_MDR1_ER"],
+        },
+    ),
+}
+
+DATASET = os.environ.get("ADME_DATASET", "expansion")
+if DATASET not in DATASETS:
+    raise SystemExit(
+        f"unknown ADME_DATASET {DATASET!r} -- choose from {', '.join(DATASETS)}"
+    )
+ACTIVE = DATASETS[DATASET]
 
 # --- paths ---------------------------------------------------------------
 PROJECT_DIR = Path(__file__).resolve().parent
 
-RAW_CSV = PROJECT_DIR / "expansion_log_scaled.csv"
+RAW_CSV = PROJECT_DIR / ACTIVE.raw
 
-DATA_DIR = PROJECT_DIR / "data"
-FOLD_DIR = PROJECT_DIR / "folds"
-PRED_DIR = PROJECT_DIR / "predictions"
-RESULTS_DIR = PROJECT_DIR / "results"
-LOG_DIR = PROJECT_DIR / "logs"
-SCRATCH_DIR = PROJECT_DIR / "scratch"  # chemprop model dirs, deleted after use
+DATA_DIR = PROJECT_DIR / "data" / DATASET
+FOLD_DIR = PROJECT_DIR / "folds" / DATASET
+PRED_DIR = PROJECT_DIR / "predictions" / DATASET
+RESULTS_DIR = PROJECT_DIR / "results" / DATASET
+LOG_DIR = PROJECT_DIR / "logs" / DATASET
+SCRATCH_DIR = PROJECT_DIR / "scratch" / DATASET  # chemprop model dirs, deleted after use
 
 FIGURE_DIR = RESULTS_DIR / "figures"
 TABLE_DIR = RESULTS_DIR / "tables"
@@ -65,6 +154,50 @@ MOLJEPA_NPZ = DATA_DIR / "moljepa_embeddings.npz"
 PREDICTIONS_PARQUET = RESULTS_DIR / "predictions_all.parquet"
 FOLD_METRICS_CSV = RESULTS_DIR / "fold_metrics.csv"
 
+
+@dataclass(frozen=True)
+class Paths:
+    """Where one data set's outputs live, whichever one is currently active.
+
+    Every script works on the active data set through the module-level constants
+    above. The report is the exception: it puts both collections on one page, so
+    it needs to reach the other one's tables and figures without re-importing
+    this module under a different environment.
+    """
+
+    dataset: DataSet
+    results: Path
+
+    @property
+    def figures(self) -> Path:
+        return self.results / "figures"
+
+    @property
+    def tables(self) -> Path:
+        return self.results / "tables"
+
+    @property
+    def sensitivity(self) -> Path:
+        return self.results / "sensitivity"
+
+    @property
+    def fold_metrics(self) -> Path:
+        return self.results / "fold_metrics.csv"
+
+    @property
+    def predictions(self) -> Path:
+        return self.results / "predictions_all.parquet"
+
+    @property
+    def master(self) -> Path:
+        return PROJECT_DIR / "data" / self.dataset.name / "master.csv"
+
+
+def paths(name: str) -> Paths:
+    if name not in DATASETS:
+        raise SystemExit(f"unknown data set {name!r} -- choose from {', '.join(DATASETS)}")
+    return Paths(DATASETS[name], PROJECT_DIR / "results" / name)
+
 # --- data columns --------------------------------------------------------
 SMILES_COL = "SMILES"
 ID_COL = "Name"
@@ -73,32 +206,18 @@ CLUSTER_COL = "cluster"  # groups the CV folds and the validation split
 SPLIT_COL = "split"      # 'train' / 'val' / 'test' -- consumed by chemprop
 
 # --- endpoints -----------------------------------------------------------
-# Every endpoint, in data set order. Used for reporting and for the LightGBM
-# models, which are single-task.
-TARGET_COLS = [
-    "LogD",
-    "LogS",
-    "LOG_HLM",
-    "LOG_MLM",
-    "LOG_Caco_AB",
-    "LOG_Caco_Efflux",
-    "LOG_MPPB",
-    "LOG_MBPB",
-    "LOG_MGMB",
-]
+# Every endpoint of the active data set, in file order. Used for reporting and
+# for the LightGBM models, which are single-task.
+TARGET_COLS = list(ACTIVE.targets)
 
-# The chemprop models are multitask over *related* endpoints, three assay
-# families, as in the UNIQUE pipeline. Grouping this way keeps multitask transfer
-# where it is plausible (human and mouse microsomal stability; Caco-2 permeability
-# and efflux) without forcing unrelated endpoints through shared weights.
-TARGET_GROUPS = {
-    "physchem_binding": ["LogD", "LogS", "LOG_MPPB", "LOG_MBPB", "LOG_MGMB"],
-    "metabolism": ["LOG_HLM", "LOG_MLM"],
-    "permeability": ["LOG_Caco_AB", "LOG_Caco_Efflux"],
-}
+# The chemprop models are multitask over *related* endpoints, the assay families
+# defined with the data set above. Grouping this way keeps multitask transfer
+# where it is plausible -- human and rodent microsomal stability, permeability
+# with permeability -- without forcing unrelated endpoints through shared weights.
+TARGET_GROUPS = {group: list(targets) for group, targets in ACTIVE.groups.items()}
 
 GROUPS = list(TARGET_GROUPS)
-GROUP_OF = {target: group for group, targets in TARGET_GROUPS.items() for target in targets}
+GROUP_OF = dict(ACTIVE.group_of)
 
 assert sorted(GROUP_OF) == sorted(TARGET_COLS), "TARGET_GROUPS must cover TARGET_COLS exactly"
 

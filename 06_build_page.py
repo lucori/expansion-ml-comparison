@@ -16,7 +16,12 @@ from PIL import Image
 
 import config as cfg
 
-PAGE = cfg.RESULTS_DIR / "report.html"
+# The page covers both data sets, so it does not belong inside either one's
+# results directory.
+PAGE = cfg.PROJECT_DIR / "results" / "report.html"
+
+# Which collection a helper should read from when nothing says otherwise.
+MAIN = "expansion"
 FIG_WIDTH = 1700  # px; figures are downscaled to keep the page under the size limit
 
 # Plot colours, so the page and the figures read as one system.
@@ -40,9 +45,9 @@ SHORT = {
 }
 
 
-def embed(name: str) -> str:
+def embed(name: str, ds: str = MAIN) -> str:
     """A figure as a data URI, downscaled to FIG_WIDTH."""
-    path = cfg.FIGURE_DIR / f"{name}.png"
+    path = cfg.paths(ds).figures / f"{name}.png"
     if not path.exists():
         return ""
     img = Image.open(path)
@@ -53,8 +58,8 @@ def embed(name: str) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def figure(name: str, caption: str) -> str:
-    uri = embed(name)
+def figure(name: str, caption: str, ds: str = MAIN) -> str:
+    uri = embed(name, ds)
     if not uri:
         return f'<p class="missing">figure {name} not found</p>'
     return (
@@ -65,12 +70,12 @@ def figure(name: str, caption: str) -> str:
     )
 
 
-def metric_table(summary: pd.DataFrame, metric: str) -> str:
+def metric_table(summary: pd.DataFrame, metric: str, ds: str = MAIN) -> str:
     """Mean +/- sd per endpoint and method, with the Tukey grouping encoded as a chip."""
     sub = summary[summary["metric"] == metric]
     methods = [m for m in cfg.METHODS if m in set(sub["method"])]
     rows = []
-    for endpoint in cfg.TARGET_COLS:
+    for endpoint in cfg.paths(ds).dataset.targets:
         g = sub[sub["endpoint"] == endpoint].set_index("method")
         if g.empty:
             continue
@@ -100,12 +105,13 @@ def metric_table(summary: pd.DataFrame, metric: str) -> str:
     )
 
 
-def h2h_table(h2h: pd.DataFrame, left: str, right: str, metric: str = "r2") -> str:
+def h2h_table(h2h: pd.DataFrame, left: str, right: str, metric: str = "r2",
+              ds: str = MAIN) -> str:
     sub = h2h[(h2h["left"] == left) & (h2h["right"] == right) & (h2h["metric"] == metric)]
     if sub.empty:
         return '<p class="missing">comparison not available</p>'
     rows = []
-    for endpoint in cfg.TARGET_COLS:
+    for endpoint in cfg.paths(ds).dataset.targets:
         r = sub[sub["endpoint"] == endpoint]
         if r.empty:
             continue
@@ -130,18 +136,18 @@ def h2h_table(h2h: pd.DataFrame, left: str, right: str, metric: str = "r2") -> s
     )
 
 
-def transfer_table(h2h: pd.DataFrame) -> str:
+def transfer_table(h2h: pd.DataFrame, ds: str = MAIN) -> str:
     """Multitask benefit against how much data the endpoint has.
 
     The clearest single pattern in the study: the fewer molecules an endpoint has,
     the more it gains from being trained alongside its assay family.
     """
-    master = pd.read_csv(cfg.MASTER_CSV)
+    master = pd.read_csv(cfg.paths(ds).master)
     train = master[master[cfg.SET_COL] == "train"]
     sub = h2h[(h2h["left"] == "chemprop_st") & (h2h["right"] == "chemprop") & (h2h["metric"] == "r2")]
     sub = sub.set_index("endpoint")
 
-    order = sorted(cfg.TARGET_COLS, key=lambda e: train[e].notna().sum())
+    order = sorted(cfg.paths(ds).dataset.targets, key=lambda e: train[e].notna().sum())
     rows = []
     for endpoint in order:
         if endpoint not in sub.index:
@@ -208,6 +214,18 @@ REFERENCES = [
         'preprint at <a href="https://arxiv.org/abs/2506.15792">arXiv:2506.15792</a>.',
         "https://doi.org/10.1021/acs.jcim.6c01546",
         "10.1021/acs.jcim.6c01546",
+    ),
+    (
+        "biogen",
+        "Fang, C.; Wang, Y.; Grater, R.; <i>et al.</i> ",
+        "Prospective Validation of Machine Learning Algorithms for Absorption, "
+        "Distribution, Metabolism, and Excretion Prediction: An Industrial Perspective.",
+        '<span class="venue">J. Chem. Inf. Model.</span> 2023, 63 (11), 3263–3274. '
+        "The 3,521-compound public set is at "
+        '<a href="https://github.com/molecularinformatics/Computational-ADME">'
+        "github.com/molecularinformatics/Computational-ADME</a>.",
+        "https://doi.org/10.1021/acs.jcim.3c00160",
+        "10.1021/acs.jcim.3c00160",
     ),
     (
         "tukey",
@@ -296,27 +314,47 @@ LINK_BLOG = (
 )
 
 
-def build() -> str:
-    summary = pd.read_csv(cfg.TABLE_DIR / "summary.csv")
-    h2h = pd.read_csv(cfg.TABLE_DIR / "head_to_head.csv")
-    metrics = pd.read_csv(cfg.FOLD_METRICS_CSV)
-    n_methods = metrics["method"].nunique()
-    n_preds = len(pd.read_parquet(cfg.PREDICTIONS_PARQUET)) if cfg.PREDICTIONS_PARQUET.exists() else 0
-    # One trained model per (method, unit, repeat, fold), where a unit is an
-    # endpoint for the single-task methods and an assay family for the multitask
-    # ones -- a multitask model covers its whole group in one fit, so counting
-    # endpoints instead would triple-count chemprop and CheMeleon.
-    def _unit(row):
+def load(ds: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """One data set's summary, head-to-head and per-fold tables."""
+    paths = cfg.paths(ds)
+    return (pd.read_csv(paths.tables / "summary.csv"),
+            pd.read_csv(paths.tables / "head_to_head.csv"),
+            pd.read_csv(paths.fold_metrics))
+
+
+def fold_models(metrics: pd.DataFrame, ds: str) -> int:
+    """One fold model per (method, unit, repeat, fold).
+
+    A unit is an endpoint for the single-task methods and an assay family for the
+    multitask ones, since a multitask model covers its whole group in one fit.
+    Counting endpoints instead would multiply-count chemprop and CheMeleon.
+    """
+    group_of = cfg.paths(ds).dataset.group_of
+
+    def unit(row):
         variant = cfg.VARIANTS.get(row["method"])
         if variant is not None and not variant["single_task"]:
-            return cfg.GROUP_OF[row["endpoint"]]
+            return group_of[row["endpoint"]]
         return row["endpoint"]
 
-    n_models = (
-        metrics.assign(unit=metrics.apply(_unit, axis=1))
-        .groupby(["method", "unit", "repeat", "fold"])
-        .ngroups
-    )
+    return (metrics.assign(unit=metrics.apply(unit, axis=1))
+            .groupby(["method", "unit", "repeat", "fold"]).ngroups)
+
+
+def n_predictions(ds: str) -> int:
+    path = cfg.paths(ds).predictions
+    return len(pd.read_parquet(path)) if path.exists() else 0
+
+
+def build() -> str:
+    summary, h2h, metrics = load(MAIN)
+    bio_summary, bio_h2h, bio_metrics = load("biogen")
+    n_methods = metrics["method"].nunique()
+    n_preds = n_predictions(MAIN) + n_predictions("biogen")
+    n_datasets = 2
+    n_endpoints = sum(len(cfg.paths(d).dataset.targets) for d in (MAIN, "biogen"))
+
+    n_models = fold_models(metrics, MAIN) + fold_models(bio_metrics, "biogen")
 
     css = """
 @import url("https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,600&display=swap");
@@ -442,15 +480,17 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         '<div class="wrap">',
         '<p class="eyebrow">5×5 cross validation · expansion data set</p>',
         "<h1>Which foundation model, and for which assay?</h1>",
-        '<p class="lede">Seven modelling approaches, nine ADME and physicochemical endpoints, '
-        "25 replicate models each, all scored on the same held-out test set. Four of the "
-        "seven are pre-trained foundation models. Two of those four win everything between "
-        "them, and the line between them runs along the <em>assay</em> rather than the "
-        "amount of data. The other two win nothing at all — and the model that wins most "
-        "does no downstream training whatsoever.</p>",
+        '<p class="lede">Seven modelling approaches, fifteen ADME and physicochemical '
+        "endpoints across two unrelated data sets, 25 replicate models each, every one "
+        "scored on a held-out test set it never saw. Four of the seven are pre-trained "
+        "foundation models, and only two of those four win anything at all. The model that "
+        "wins most does no downstream training whatsoever — it freezes its encoder and "
+        "predicts in context. And the neatest pattern in the first data set does not "
+        "survive the second.</p>",
         '<div class="facts">'
         f'<div class="fact"><b>{n_methods}</b><span>methods</span></div>'
-        f'<div class="fact"><b>{len(cfg.TARGET_COLS)}</b><span>endpoints</span></div>'
+        f'<div class="fact"><b>{n_datasets}</b><span>data sets</span></div>'
+        f'<div class="fact"><b>{n_endpoints}</b><span>endpoints</span></div>'
         f'<div class="fact"><b>{cfg.N_REPEATS}×{cfg.N_SPLITS}</b><span>cross validation</span></div>'
         f'<div class="fact"><b>{n_models:,}</b><span>fold models</span></div>'
         f'<div class="fact"><b>{n_preds/1e6:.2f}M</b><span>predictions kept</span></div>'
@@ -678,6 +718,72 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "more than the choice.</p>",
         figure("boxplot_mae", "Fold-level MAE distributions."),
         '<hr class="rule">',
+        "<h2>Does any of it replicate?</h2>",
+        "<p>Everything above is one data set. A comparison run once is a hypothesis, so "
+        "the same seven methods, the same protocol and the same statistics were run again "
+        f'on Biogen\'s public ADME set{ref("biogen")}: 3,521 commercially sourced compounds '
+        "on six endpoints, unrelated to the first collection in chemistry, in provenance "
+        "and in who measured it.</p>",
+        "<p>The two files are not the same kind of thing. ExpansionRx is a lead "
+        "optimisation campaign — 7,608 molecules in 651 clusters, 170 of them singletons. "
+        "The Biogen set is a diverse commercial selection: 3,521 molecules in 1,905 "
+        "clusters, 1,123 singletons. It carries no train/test split, so one was built by "
+        "holding out whole clusters to the same 30% the ExpansionRx file uses. That makes "
+        "the Biogen holdout cluster-pure, which the ExpansionRx one is not: 59 of its 651 "
+        "clusters straddle the boundary. Biogen is the harder test of the two, so absolute "
+        "numbers do not transfer between the halves of this page. Rankings within each "
+        "half do.</p>",
+        figure("tukey_r2", "Tukey HSD on R² for the Biogen endpoints. Same reading as "
+                           "before: blue is best, grey indistinguishable from it, red "
+                           "significantly worse.", ds="biogen"),
+        '<div class="panel">' + tukey_tally(bio_summary) + "</div>",
+        "<p>Eighteen combinations this time, six endpoints by three metrics. <b>Monroe "
+        "takes all eighteen.</b> Nothing else is best on one, and nothing else is so much "
+        "as tied with the best on one. Against CheMeleon it wins every fold of every "
+        "endpoint on every metric — 450 out of 450.</p>",
+        metric_table(bio_summary, "r2", ds="biogen"),
+        "<p>So the headline replicates and the interesting part does not. On ExpansionRx "
+        "the wins split by assay, with CheMeleon taking the three tissue-binding "
+        "endpoints. That pattern is gone. Biogen's two plasma protein binding endpoints "
+        "are precisely where CheMeleon ought to have been strong, and they are where it "
+        "loses by the widest margin on the page: R² 0.478 against 0.230 on human, 0.415 "
+        "against 0.154 on rat.</p>",
+        "<p>What shows through instead is data volume, and the clearest sight of it is "
+        "the one comparison where the two frozen-encoder models disagree. Mol-JEPA, best "
+        "at nothing in the first half, beats CheMeleon here on the three endpoints with "
+        "the least data — solubility, and the two protein binding assays with 128 and 109 "
+        "training molecules — and loses to it on the three with the most. In-context "
+        "prediction from a frozen encoder degrades gently as the labels run out. "
+        "Fine-tuning falls off a cliff: on those two endpoints single-task ChemProp posts "
+        "R² of −0.064 and −0.005, worse than predicting the training mean, and MEGA-CL "
+        "manages −0.292 and −0.426.</p>",
+        h2h_table(bio_h2h, "chemeleon", "moljepa", ds="biogen"),
+        "<p>Three things do carry across. Monroe is the most accurate method on both "
+        "collections and also the steadiest, with the smallest fold-to-fold standard "
+        "deviation on all three metrics in both. MEGA-CL is the worst on both. And a "
+        "from-scratch D-MPNN is still not reliably better than a fingerprint baseline: on "
+        "Biogen, single-task ChemProp beats LightGBM on the four larger endpoints and "
+        "loses to it on the two smallest.</p>",
+        figure("boxplot_r2", "Fold-level R² on the Biogen endpoints.", ds="biogen"),
+        '<div class="panel howto">'
+        "<h3>Two things to know about this data</h3>"
+        "<p>31% of the HLM values and 11% of the RLM values sit exactly on the assay "
+        "floor, stacked on one number because the compound was too stable to measure a "
+        "rate. A large block of ties is easy to order, so that flatters Spearman ρ, and "
+        "it makes MAE look better than the assay deserves.</p>"
+        "<p>The two protein binding endpoints have 128 and 109 training molecules here. "
+        "The repository's own splits for them hold about nine times that, drawn from "
+        "in-house measurements that were never released, so these numbers are not "
+        "comparable with the ones in the paper.</p>"
+        "</div>",
+        "<p>The Mol-JEPA pre-training check was run again, and it matters more on this "
+        "side: the Biogen set is public and reaches that pre-training table through "
+        "Therapeutic Data Commons, which carries a column for each of the six endpoints. "
+        "59 of the 3,520 molecules do appear by exact InChIKey, 1.7% of them, through "
+        "nabla-DFT, PubChem BioAssay and TDC, with 132 more sharing a connectivity block. "
+        "Not one carries a Biogen measurement, and those six label columns are empty "
+        "across all 4.66 million rows. Structures overlap slightly. Labels do not.</p>",
+        '<hr class="rule">',
         "<h2>How this was run</h2>",
         "<p>The measurements are the "
         '<a href="https://huggingface.co/datasets/openadmet/openadmet-expansionrx-challenge-data">'
@@ -690,6 +796,16 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "10⁻⁶ cm/s into molar and cm/s. That shift is a constant, so it cancels in "
         "every metric here. "
         "The 651 chemical clusters come from BitBIRCH-Lean at its default settings.</p>",
+        "<p>The second collection is "
+        '<a href="https://github.com/molecularinformatics/Computational-ADME">'
+        "Biogen's public ADME set</a>, 3,521 compounds on six endpoints, released under "
+        f'MIT with the paper of Fang <i>et al.</i>{ref("biogen")} Its values arrive already '
+        "log transformed, so nothing was done to them. It carries no train/test split, so "
+        "<code>00b_prepare_biogen.py</code> builds one: BitBIRCH-Lean clusters the 3,521 "
+        "molecules into 1,905 groups, and whole clusters are held out in a seeded order "
+        "until the test set reaches the same 30% the ExpansionRx file uses. Everything "
+        "downstream of that point is shared between the two collections — the same fold "
+        "construction, the same seven arms, the same statistics.</p>",
         "<p>The <code>ds</code> column fixes the train/test split (5,326 / 2,282 molecules "
         "after dropping unparseable SMILES and rows with no measured endpoint). The 25 "
         "replicates come from five repeats of a five-fold <code>GroupKFold</code> over the "

@@ -4,16 +4,17 @@ folds/
 predictions/
 scratch/
 logs/
-results/figures/*
-!results/figures/tukey_r2.png
-!results/figures/r2_table.png
-!results/figures/spearman_table.png
-!results/figures/mae_table.png
+results/*/figures/*
+!results/*/figures/tukey_r2.png
+!results/*/figures/r2_table.png
+!results/*/figures/spearman_table.png
+!results/*/figures/mae_table.png
 results/report.html
-results/.*_done
-# The control run behind "Question 6" -- 225 more prediction files. The two
-# overlap CSVs next to it are evidence, not bulk, so they stay tracked.
-results/sensitivity/moljepa_tabpfn/
+results/*/report.html
+results/*/.*_done
+# The control run behind the Mol-JEPA section -- 225 more prediction files. The
+# two overlap CSVs next to it are evidence, not bulk, so they stay tracked.
+results/*/sensitivity/moljepa_tabpfn/
 
 # Local notes and reference material that is not ours to redistribute.
 writing.md

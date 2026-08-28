@@ -2,7 +2,7 @@
 
 The prompts that shaped this analysis and the report that came out of it, in order.
 
-The work ran as one Claude Code session against the project directory, from 15 to 26 August 2026. These 21 prompts are what a human typed. Everything else, the scripts, the fold files, the 1,275 fold models and the report, came out of them.
+The work ran as one Claude Code session against the project directory, from 15 to 26 August 2026. These 22 prompts are what a human typed. Everything else, the scripts, the fold files, the 2,175 fold models and the report, came out of them.
 
 ## How this list was made
 
@@ -130,6 +130,17 @@ Two questions about the log transform, then two new papers, five days apart.
 > Ok let's now incorporate the method described in Mol_JEPA.pdf.
 
 
+## A second data set
+
+*28 August 2026*
+
+The comparison had been run once, on one collection.
+
+**22.**
+
+> I'd like to expand this analysis to also use the Biogen dataset from https://github.com/molecularinformatics/Computational-ADME
+
+
 ## Notes on reading these
 
 A few prompts did more work than their length suggests.
@@ -145,6 +156,8 @@ Prompt 18 is a question, not an instruction, and it is listed because the answer
 Prompt 20 carries one decision that is not in the text. Monroe adapts to a new endpoint through TabPFN, and its published numbers use TabPFN v3, whose weights sit behind a licence. Asked whether to use the gated v3 or the open v2, the answer was v3. That turned out to be the only workable choice anyway: v2 accepts at most 500 features and Monroe hands it 720.
 
 Prompt 21 carries a decision of the same kind. Mol-JEPA's frozen embeddings need a downstream predictor, and the paper tries several. Asked which to use, the answer was to run the authors' own choice as the arm and a second one as a control. That control is what makes it possible to say that the gap to Monroe is the representation and not the head.
+
+Prompt 22 is the one that changed the conclusion. It also forced the only structural rewrite in the project: `config.py` had been built around a single collection, so every path had to be namespaced by data set before a second one could be added. Two choices inside it were settled by asking, and both are recorded in the report: all six Biogen endpoints rather than the four well-populated ones, and a cluster-pure holdout of our own rather than the repository's per-endpoint splits.
 
 A follow-up in the same exchange pointed at the HuggingFace dataset. That turned out to matter more than a convenience: the authors released the whole pre-training table, which is what `11_check_pretraining_overlap.py` reads.
 

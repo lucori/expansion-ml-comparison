@@ -58,7 +58,14 @@ PALETTE = {
     cfg.MONROE_METHOD: "#937860",
     cfg.MOLJEPA_METHOD: "#DA8BC3",
 }
-GRID = (3, 3)
+# Three panels to a row, as many rows as the data set needs. ExpansionRx fills a
+# 3x3; the Biogen set is six endpoints, so it gets 3x2 rather than a blank row.
+N_COLS = 3
+PANEL_SIZE = (17 / 3, 14 / 3)  # what one ExpansionRx panel came out at
+
+
+def grid_shape(n: int) -> tuple[int, int]:
+    return (n + N_COLS - 1) // N_COLS, N_COLS
 
 
 def load_metrics(path=None) -> pd.DataFrame:
@@ -96,8 +103,10 @@ def usable_metrics(metrics: pd.DataFrame, min_folds: int) -> tuple[pd.DataFrame,
     return pd.concat(keep, ignore_index=True), endpoints
 
 
-def panel_grid(endpoints: list[str], figsize=(17, 14)):
-    fig, axes = plt.subplots(*GRID, figsize=figsize)
+def panel_grid(endpoints: list[str], figsize=None):
+    rows, cols = grid_shape(len(endpoints))
+    figsize = figsize or (PANEL_SIZE[0] * cols, PANEL_SIZE[1] * rows)
+    fig, axes = plt.subplots(rows, cols, figsize=figsize, squeeze=False)
     flat = axes.flatten()
     for ax in flat[len(endpoints):]:
         ax.set_visible(False)
@@ -143,11 +152,11 @@ def boxplots(metrics: pd.DataFrame, endpoints: list[str]) -> None:
 def tukey_figures(metrics: pd.DataFrame, endpoints: list[str]) -> None:
     """Tukey HSD against the best method: blue best, grey equivalent, red worse.
 
-    The panels share both axes: one x range across all nine endpoints, so a bar's
+    The panels share both axes: one x range across every endpoint, so a bar's
     length means the same thing everywhere, and method names only down the left
     column, since every panel lists the same methods in the same order.
     """
-    n_cols = GRID[1]
+    n_cols = N_COLS
     for metric in cfg.METRICS:
         higher = cfg.METRIC_HIGHER_IS_BETTER[metric]
         fig, axes = panel_grid(endpoints)

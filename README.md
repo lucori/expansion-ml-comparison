@@ -1,16 +1,20 @@
 # expansion-ml-comparison
 
-Seven machine learning methods, nine ADME and physicochemical endpoints, 25
-replicate models each, all scored on the same held-out test set.
+Seven machine learning methods, fifteen ADME and physicochemical endpoints
+across two unrelated data sets, 25 replicate models each, every one scored on a
+held-out test set it never saw.
 
-Four of the seven are pre-trained foundation models. Two of those four win
-everything between them, and the line between them runs along the assay rather
-than the amount of data. The other two win nothing at all.
+Four of the seven are pre-trained foundation models, and only two of those four
+win anything at all. The method that wins most does no downstream training
+whatsoever. It freezes a pre-trained encoder and predicts each endpoint in
+context.
 
 A plain graph network is not reliably better than a fingerprint baseline either.
-What makes it win is pre-training or multi-task transfer, and the method that
-wins most does no downstream training whatsoever. It freezes a pre-trained
-encoder and predicts each endpoint in context.
+What makes it win is pre-training or multi-task transfer.
+
+The second data set is there because a comparison run once is a hypothesis. The
+headline survives it. The most interesting pattern in the first data set does
+not.
 
 ![Tukey HSD on R squared](results/figures/tukey_r2.png)
 
@@ -46,7 +50,8 @@ MPPB, MBPB, MGMB), microsomal stability (HLM, MLM), and Caco-2 permeability
 ## Headline result
 
 Tukey HSD over 25 folds, counted across every endpoint and metric combination.
-Twenty-seven combinations in total, from nine endpoints and three metrics.
+Twenty-seven combinations on the ExpansionRx set, from nine endpoints and three
+metrics.
 
 | Method | Best | Tied with best | Worse |
 | --- | ---: | ---: | ---: |
@@ -80,6 +85,35 @@ For Mol-JEPA the head is not the explanation. Running the same frozen embeddings
 through TabPFN instead of TabICL moves it by 0.013 R squared, against a 0.18 gap
 to Monroe. The difference is the representation.
 
+### And on the Biogen set
+
+Eighteen combinations, from six endpoints and three metrics.
+
+| Method | Best | Tied with best | Worse |
+| --- | ---: | ---: | ---: |
+| Monroe + TabPFN | 18 | 0 | 0 |
+| every other method | 0 | 0 | 18 |
+
+Monroe takes all eighteen. Nothing else is best on one, and nothing else is even
+tied with the best on one. Against CheMeleon it wins 450 folds out of 450.
+
+The assay split does not replicate. On ExpansionRx, CheMeleon took the three
+tissue binding endpoints. Biogen's two plasma protein binding endpoints are
+where it should have been strong, and they are where it loses worst, R squared
+0.478 against 0.230 on human and 0.415 against 0.154 on rat.
+
+What shows through instead is data volume. Mol-JEPA, best at nothing on
+ExpansionRx, beats CheMeleon on the three Biogen endpoints with the least data
+and loses to it on the three with the most. In-context prediction from a frozen
+encoder degrades gently as labels run out. Fine-tuning does not. On the two
+endpoints with about 120 training molecules, single-task ChemProp scores R
+squared of -0.064 and -0.005, worse than predicting the training mean, and
+MEGA-CL scores -0.292 and -0.426.
+
+Three things carry across both sets. Monroe is the most accurate and the least
+variable. MEGA-CL is the worst. And a from-scratch D-MPNN is still not reliably
+better than a fingerprint baseline.
+
 ## Evaluation protocol
 
 The `ds` column of the data file fixes a train and test split. The 25 replicates
@@ -98,6 +132,17 @@ Fold-level distributions, Tukey HSD corrected for multiple comparisons, and
 paired tests using the folds as the pairing. There are no bold maxima.
 
 ## Data
+
+Two collections. Which one a script works on is read from `ADME_DATASET`, which
+defaults to `expansion`. Every path is namespaced by it, so the two never write
+into each other's folds, predictions, or results.
+
+```bash
+python 02_run_lightgbm.py                      # ExpansionRx
+ADME_DATASET=biogen python 02_run_lightgbm.py  # Biogen
+```
+
+### ExpansionRx
 
 `expansion_log_scaled.csv` holds 7,608 molecules, 5,326 train and 2,282 test.
 
@@ -152,22 +197,32 @@ have a measurement for that assay, from 431 rows for `LOG_MGMB` up to 7,309 for
 
 ### From the stored predictions, about a minute
 
-Every prediction from all 1,275 fold models is in
-`results/predictions_all.parquet`, 1,879,150 rows. The figures, tables, and report rebuild from it without
-retraining anything.
+Every prediction from all 2,175 fold models is kept, 2,483,250 rows across the
+two `results/<dataset>/predictions_all.parquet` files. The figures, tables, and
+report rebuild from them without retraining anything.
 
 ```bash
 pip install -r requirements.txt
-python 04_collect_metrics.py     # predictions -> results/fold_metrics.csv
-python 05_report.py              # Tukey plots, paired plots, boxplots, tables
-python 06_build_page.py          # results/report.html
-python 07_spearman_table_image.py --all
+for ds in expansion biogen; do
+  ADME_DATASET=$ds python 04_collect_metrics.py        # -> fold_metrics.csv
+  ADME_DATASET=$ds python 05_report.py                 # Tukey, paired, boxplots
+  ADME_DATASET=$ds python 07_spearman_table_image.py --all
+done
+python 06_build_page.py          # results/report.html, both sets on one page
 ```
 
 ### From scratch
 
+The Biogen table has to be built once before its arms can run.
+
 ```bash
-python 00_cluster.py --check          # confirm the cluster column
+ADME_DATASET=biogen python 00b_prepare_biogen.py --download
+```
+
+Then, for either data set, with `ADME_DATASET` set accordingly:
+
+```bash
+python 00_cluster.py --check          # ExpansionRx only, confirms the column
 python 01_make_folds.py               # multi-task fold files
 python 01b_make_single_task_folds.py  # single-task fold files
 python 02_run_lightgbm.py             # 225 fits, minutes
@@ -186,7 +241,56 @@ a subset.
 Timings are from an M-series Mac for LightGBM and ChemProp, and from an RTX 5070
 Ti for MEGA-CL, Monroe, and Mol-JEPA.
 
-### Reproducing the MEGA-CL arm
+### Biogen ADME
+
+`biogen_adme_3521.csv` holds 3,521 molecules, 2,463 train and 1,058 test, on six
+endpoints.
+
+The measurements come from
+[molecularinformatics/Computational-ADME](https://github.com/molecularinformatics/Computational-ADME),
+released by Biogen under the MIT License with the paper of Fang et al. The
+values arrive already log transformed and nothing was done to them.
+
+`00b_prepare_biogen.py` adds the two columns the pipeline needs. Column names
+are shortened to match the style of the other set, `LOG_HLM` deliberately being
+the same name in both because it is the same assay.
+
+1. `cluster`, from BitBIRCH-Lean, exactly as for the other set. The 3,521
+   molecules give 1,905 clusters with 1,123 singletons. That is a far more
+   diverse collection than ExpansionRx, which gives 651 clusters and 170
+   singletons from 7,608 molecules, and it means `GroupKFold` is closer to a
+   random split here.
+2. `ds`, a fixed train/test split, which the file does not carry. Whole clusters
+   are held out in a seeded order until the test set reaches the same 30% the
+   ExpansionRx file uses.
+
+Two things to know before reading the numbers.
+
+- The Biogen holdout is cluster-pure by construction. The ExpansionRx one
+  arrived with the challenge and is not, since 59 of its 651 clusters straddle
+  the boundary. Biogen is the harder test, so absolute numbers do not transfer
+  between the two. Rankings within each do.
+- 31% of the HLM values and 11% of the RLM values sit exactly on the assay
+  floor, stacked on one number because the compound was too stable to measure.
+  A large block of ties is easy to order, so that flatters Spearman rho.
+
+The repository also ships 80/20 splits under `MPNN/`. They are not used here.
+They are per-endpoint rather than global, which a multi-task model cannot
+consume, and the two plasma protein binding splits hold about nine times more
+molecules than the public file does, drawn from in-house data that was never
+released. Only 194 and 168 of those measurements are public, which is why those
+two endpoints have 128 and 109 training molecules here.
+
+| Column | Meaning | Units |
+| --- | --- | --- |
+| `LOG_SOL` | solubility at pH 6.8 | log µg/mL |
+| `LOG_HLM` | human liver microsomal CLint | log mL/min/kg |
+| `LOG_RLM` | rat liver microsomal CLint | log mL/min/kg |
+| `LOG_MDR1_ER` | MDR1-MDCK efflux ratio | log B-A/A-B |
+| `LOG_HPPB` | human plasma protein binding | log % unbound |
+| `LOG_RPPB` | rat plasma protein binding | log % unbound |
+
+## Reproducing the MEGA-CL arm
 
 `08_run_megacl.py` does not vendor MEGA-CL. Clone
 [KeduJin/MEGA-CL](https://github.com/KeduJin/MEGA-CL), which now ships
@@ -302,7 +406,9 @@ rows. The download is about 2 GB and the scan takes a couple of minutes.
 | Path | What it is |
 | --- | --- |
 | `config.py` | paths, columns, endpoint groups, method definitions, CV settings |
-| `00_cluster.py` | recomputes the `cluster` column from the SMILES |
+| `clustering.py` | BitBIRCH-Lean settings, shared by both data sets |
+| `00_cluster.py` | recomputes the ExpansionRx `cluster` column from the SMILES |
+| `00b_prepare_biogen.py` | builds `biogen_adme_3521.csv`, clusters and split included |
 | `01_make_folds.py`, `01b_make_single_task_folds.py` | fold assignment and per-fold input files |
 | `02_run_lightgbm.py` | the LightGBM arm |
 | `03_run_chemprop.py` | the three ChemProp arms, including CheMeleon |
@@ -316,9 +422,9 @@ rows. The download is about 2 GB and the scan takes a couple of minutes.
 | `07_spearman_table_image.py` | metric tables as images |
 | `model_comparison.py` | Tukey helpers |
 | `PROMPTS.md` | the prompts this analysis was built from |
-| `results/fold_metrics.csv` | 1,575 rows, one per endpoint, method, repeat, and fold |
-| `results/predictions_all.parquet` | every retained prediction |
-| `results/tables/` | summary and head-to-head tables |
+| `results/<dataset>/fold_metrics.csv` | 1,575 and 1,050 rows, one per endpoint, method, repeat, and fold |
+| `results/<dataset>/predictions_all.parquet` | every retained prediction |
+| `results/<dataset>/tables/` | summary and head-to-head tables |
 
 Every script here was written by Claude Code from the 17 prompts in
 [PROMPTS.md](PROMPTS.md). That file lists them in order, with what each one
@@ -362,7 +468,12 @@ changed.
    Method Comparison Protocols for Machine Learning in Small Molecule Drug
    Discovery. *J. Chem. Inf. Model.* 2025, 65 (18), 9398-9411.
    [doi:10.1021/acs.jcim.5c01609](https://doi.org/10.1021/acs.jcim.5c01609)
-9. BitBIRCH-Lean, the clustering used for the `cluster` column.
+9. Fang, C.; Wang, Y.; Grater, R.; et al. Prospective Validation of Machine
+   Learning Algorithms for Absorption, Distribution, Metabolism, and Excretion
+   Prediction: An Industrial Perspective. *J. Chem. Inf. Model.* 2023, 63 (11),
+   3263-3274.
+   [doi:10.1021/acs.jcim.3c00160](https://doi.org/10.1021/acs.jcim.3c00160)
+10. BitBIRCH-Lean, the clustering used for the `cluster` column.
    [github.com/mqcomplab/bblean](https://github.com/mqcomplab/bblean)
 
 ## Citing the data
