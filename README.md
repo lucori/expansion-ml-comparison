@@ -16,7 +16,7 @@ The second data set is there because a comparison run once is a hypothesis. The
 headline survives it. The most interesting pattern in the first data set does
 not.
 
-![Tukey HSD on R squared](results/figures/tukey_r2.png)
+![Tukey HSD on R squared](results/expansion/figures/tukey_r2.png)
 
 Each bar is one method's mean over 25 folds, with a confidence interval widened
 to cover every pairwise comparison at once. Blue is the best mean, and the dashed
@@ -227,24 +227,40 @@ ADME_DATASET=biogen python 00b_prepare_biogen.py --download
 Then, for either data set, with `ADME_DATASET` set accordingly:
 
 ```bash
-python 00_cluster.py --check          # ExpansionRx only, confirms the column
-python 01_make_folds.py               # multi-task fold files
-python 01b_make_single_task_folds.py  # single-task fold files
-python 02_run_lightgbm.py             # 225 fits, minutes
-python 03_run_chemprop.py             # 150 runs, about 20 hours
-python 08_run_megacl.py               # 225 runs, see below
-python 09_run_monroe.py --embed       # embed every molecule once, seconds
-python 09_run_monroe.py               # 225 in-context fits, about 14 minutes
-python 10_run_moljepa.py --embed      # embed every molecule once, seconds
-python 10_run_moljepa.py              # 225 in-context fits, about 15 minutes
+python 00_cluster.py --check                    # ExpansionRx only
+python 01_make_folds.py                         # multi-task fold files
+python 01b_make_single_task_folds.py            # single-task fold files
+python 02_run_lightgbm.py                       # minutes
+python 03_run_chemprop.py --variant chemprop    # one variant at a time
+python 03_run_chemprop.py --variant chemprop_st
+python 03_run_chemprop.py --variant chemeleon
+python 08_run_megacl.py                         # the long one, see below
+python 09_run_monroe.py --embed                 # embed every molecule once
+python 09_run_monroe.py                         # in-context fits
+python 10_run_moljepa.py --embed
+python 10_run_moljepa.py
 ```
+
+A single-task arm fits one model per endpoint per fold, so 225 on ExpansionRx
+and 150 on Biogen. The two multi-task ChemProp arms fit one per assay family per
+fold, 75 on either set. That is 1,275 fold models for ExpansionRx and 900 for
+Biogen.
 
 Each script skips any fold whose prediction file already exists, so all of them
 can be stopped and restarted. Use `--endpoint`, `--repeat`, and `--fold` to run
 a subset.
 
-Timings are from an M-series Mac for LightGBM and ChemProp, and from an RTX 5070
-Ti for MEGA-CL, Monroe, and Mol-JEPA.
+`03_run_chemprop.py` shells out to the `chemprop` console script, so that has to
+be on `PATH`. Calling the environment's Python by absolute path is not enough
+and fails with `FileNotFoundError: 'chemprop'`.
+
+Timings are from an M-series Mac for LightGBM and the two from-scratch ChemProp
+arms, and from an RTX 5070 Ti for the rest. On Biogen, Monroe and Mol-JEPA each
+embed all 3,521 molecules in about 10 seconds and finish their 150 folds in
+under 5 minutes. CheMeleon took 2 hours 20 for its 75 folds and MEGA-CL roughly
+7 hours for its 150. Run the GPU arms one at a time. Running two at once starved
+the smaller of them almost completely, one fold in the time it had been taking
+twelve.
 
 ### Biogen ADME
 
@@ -333,7 +349,7 @@ python 09_run_monroe.py
 
 The encoder is never updated. `--embed` featurizes every molecule once, RDKit
 ETKDG conformer and all, and caches one 720-d vector per molecule in
-`data/monroe_embeddings.npz`. All 7,608 molecules took 32 seconds on an RTX 5070
+`data/<dataset>/monroe_embeddings.npz`. All 7,608 molecules took 32 seconds on an RTX 5070
 Ti. Each fold then hands TabPFN the training embeddings with their labels and
 reads the test predictions out of one forward pass. All 225 folds took 14
 minutes.
@@ -369,7 +385,7 @@ repository.
 ```bash
 python 10_run_moljepa.py --embed
 python 10_run_moljepa.py                 # TabICL, the arm in the report
-python 10_run_moljepa.py --head tabpfn   # the control, into results/sensitivity/
+python 10_run_moljepa.py --head tabpfn   # the control, see below
 ```
 
 Pin `transformers` below 5. Under transformers 5 the model is built on the meta
@@ -380,12 +396,12 @@ transformers 4.57.6, rdkit, molfeat, tabicl 2.1.1, and tabpfn 8.3.0.
 Inference needs only SMILES. The fourteen modalities are a pretraining-time
 concern, and none of them, including the commercial MOE descriptors, is required
 to embed a new molecule. All 7,608 molecules took 16 seconds on an RTX 5070 Ti.
-The 512-d CLS token is cached in `data/moljepa_embeddings.npz`.
+The 512-d CLS token is cached in `data/<dataset>/moljepa_embeddings.npz`.
 
 TabICL is the head the authors recommend on their model card, so it is the arm
 that appears in the figures. The TabPFN head is a control that answers one
 question, how much of the gap to Monroe is the representation and how much is
-the predictor. Its predictions land in `results/sensitivity/`, deliberately
+the predictor. Its predictions land in `results/<dataset>/sensitivity/`, deliberately
 outside `predictions/`, so `04_collect_metrics.py` cannot sweep them into the
 comparison as an eighth method.
 
