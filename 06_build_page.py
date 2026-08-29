@@ -506,11 +506,11 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
 """
 
     parts = [
-        "<title>Seven ways to model nine ADME endpoints</title>",
+        "<title>Seven ways to model ADME</title>",
         f"<style>{css}</style>",
         '<div class="wrap">',
-        '<p class="eyebrow">5×5 cross validation · expansion data set</p>',
-        "<h1>Which foundation model, and for which assay?</h1>",
+        '<p class="eyebrow">5×5 cross validation · two data sets</p>',
+        "<h1>Which foundation model, and does it replicate?</h1>",
         '<p class="lede">Seven modelling approaches, fifteen ADME and physicochemical '
         "endpoints across two unrelated data sets, 25 replicate models each, every one "
         "scored on a held-out test set it never saw. Four of the seven are pre-trained "
