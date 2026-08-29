@@ -765,6 +765,17 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "Biogen, single-task ChemProp beats LightGBM on the four larger endpoints and "
         "loses to it on the two smallest.</p>",
         figure("boxplot_r2", "Fold-level R² on the Biogen endpoints.", ds="biogen"),
+        "<p>MAE says the same thing, which is worth checking rather than assuming: R² is "
+        "sensitive to how the test set happens to be spread, and a verdict that held on "
+        "only one metric would be a verdict about the split. Monroe has the lowest error "
+        "on all six endpoints, by 0.029 log units on rat microsomal stability at the "
+        "narrowest and 0.091 on rat protein binding at the widest. The runner-up changes "
+        "with the amount of data, and splits the six endpoints the same way R² did: "
+        "CheMeleon is second on the three with the most training molecules, Mol-JEPA on "
+        "the three with the least.</p>",
+        figure("tukey_mae", "Tukey HSD on MAE for the Biogen endpoints. Lower is better, "
+                            "so the best method sits furthest left.", ds="biogen"),
+        metric_table(bio_summary, "mae", ds="biogen"),
         '<div class="panel howto">'
         "<h3>Two things to know about this data</h3>"
         "<p>31% of the HLM values and 11% of the RLM values sit exactly on the assay "
