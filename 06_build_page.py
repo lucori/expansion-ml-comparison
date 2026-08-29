@@ -70,8 +70,23 @@ def figure(name: str, caption: str, ds: str = MAIN) -> str:
     )
 
 
+def top_sizes(summary: pd.DataFrame) -> pd.Series:
+    """How many methods share the top of each endpoint x metric.
+
+    `tukey_groups` calls the method with the leading mean 'best' and anything it
+    cannot separate from that method 'equivalent'. The asymmetry is an artefact
+    of how the label is computed, not a finding: if the correction cannot tell
+    two methods apart, a table has no business crowning one of them. So both
+    count as top here, and a row says 'tied' whenever more than one method is up
+    there.
+    """
+    top = summary[summary["tukey_group"].isin(("best", "equivalent"))]
+    return top.groupby(["endpoint", "metric"]).size()
+
+
 def metric_table(summary: pd.DataFrame, metric: str, ds: str = MAIN) -> str:
     """Mean +/- sd per endpoint and method, with the Tukey grouping encoded as a chip."""
+    sizes = top_sizes(summary)
     sub = summary[summary["metric"] == metric]
     methods = [m for m in cfg.METHODS if m in set(sub["method"])]
     rows = []
@@ -85,8 +100,10 @@ def metric_table(summary: pd.DataFrame, metric: str, ds: str = MAIN) -> str:
                 cells.append("<td></td>")
                 continue
             r = g.loc[m]
-            cls = {"best": "best", "equivalent": "tied", "worse": "worse"}[r["tukey_group"]]
-            note = {"best": "best", "equivalent": "tied", "worse": ""}[r["tukey_group"]]
+            on_top = r["tukey_group"] in ("best", "equivalent")
+            shared = int(sizes.get((endpoint, metric), 1)) > 1
+            cls = "best" if on_top else "worse"
+            note = ("tied" if shared else "best") if on_top else ""
             chip = f'<span class="chip {cls}">{note}</span>' if note else ""
             cells.append(
                 f'<td class="{cls}"><span class="num">{r["mean"]:.3f}</span>'
@@ -175,17 +192,31 @@ def transfer_table(h2h: pd.DataFrame, ds: str = MAIN) -> str:
 
 
 def tukey_tally(summary: pd.DataFrame) -> str:
-    counts = pd.crosstab(summary["method"], summary["tukey_group"])
-    methods = [m for m in cfg.METHODS if m in counts.index]
+    """Per method: alone at the top, sharing the top, or significantly worse.
+
+    Counted symmetrically. A method that shares the top of a combination with one
+    other is 'tied' there, and so is the other one, whichever of the two happened
+    to have the higher mean.
+    """
+    sizes = top_sizes(summary)
+    shared = summary.apply(
+        lambda r: int(sizes.get((r["endpoint"], r["metric"]), 1)) > 1, axis=1
+    )
+    on_top = summary["tukey_group"].isin(("best", "equivalent"))
+    kind = pd.Series("worse", index=summary.index)
+    kind[on_top & shared] = "tied"
+    kind[on_top & ~shared] = "alone"
+    counts = pd.crosstab(summary["method"], kind)
+
     cards = []
-    for m in methods:
+    for m in [x for x in cfg.METHODS if x in counts.index]:
         row = counts.loc[m]
         cards.append(
             f'<div class="tally"><span class="swatch big" style="background:{METHOD_COLOR[m]}"></span>'
             f'<span class="tallyname">{cfg.METHOD_LABELS[m]}</span>'
             f'<span class="tallynums">'
-            f'<b>{int(row.get("best", 0))}</b> best · '
-            f'<b>{int(row.get("equivalent", 0))}</b> tied · '
+            f'<b>{int(row.get("alone", 0))}</b> best alone · '
+            f'<b>{int(row.get("tied", 0))}</b> tied for best · '
             f'<b>{int(row.get("worse", 0))}</b> worse</span></div>'
         )
     return '<div class="tallies">' + "".join(cards) + "</div>"
@@ -500,19 +531,28 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;
         "combination. <em>Tied</em> means the method could not be distinguished from the "
         "best one at α = 0.05 — a distinction a bolded maximum would hide.</p>",
         '<div class="panel">' + tukey_tally(summary) + "</div>",
-        "<p>Monroe takes 16 of 27 outright and ties on two more. CheMeleon takes the other "
-        "11. Nothing else is best on a single combination. The split between those two is "
-        "not noise and it does not follow data volume — it follows the assay. Monroe wins "
-        "LogD, both microsomal stability endpoints and both Caco-2 endpoints. CheMeleon "
-        "wins all three tissue-binding endpoints, plus LogS.</p>",
+        "<p>Of the 27 combinations, 19 have a single method at the top and 8 have two or "
+        "three that cannot be told apart. Monroe is alone at the top on 12 and shares it "
+        "on 6, CheMeleon alone on 7 and shares on 5. Nothing else is ever at the top, "
+        "alone or otherwise. The split between those two is not noise and it does not "
+        "follow data volume — it follows the assay. Monroe leads on LogD, both microsomal "
+        "stability endpoints and both Caco-2 endpoints. CheMeleon leads on all three "
+        "tissue-binding endpoints, plus LogS.</p>",
         "<p>The one place a from-scratch model keeps up is <b>LogD</b>, the endpoint with "
-        "the most measurements, where single-task ChemProp is statistically tied with the "
-        "best on all three metrics. Given enough data, the model learns a representation as "
+        "the most measurements, where single-task ChemProp shares the top with Monroe on "
+        "all three metrics. Given enough data, the model learns a representation as "
         "good as the one it would have been handed.</p>",
         "<p>The other end of the table is just as clean. LightGBM, MEGA-CL and Mol-JEPA "
         "are best on nothing and tied with the best on nothing, across all 27 "
         "combinations. Two of those three are pre-trained foundation models. Pre-training "
         "is not by itself worth anything here.</p>",
+        '<div class="panel howto">'
+        "<h3>Why nothing here is bolded</h3>"
+        "<p>Where two methods cannot be separated, the tables below mark <i>both</i> as "
+        "tied for best rather than crowning whichever had the higher mean. A leading "
+        "average that the correction cannot defend is not a winner, and printing it as "
+        "one is the habit these plots exist to avoid.</p>"
+        "</div>",
         '<div class="panel howto">'
         "<h3>How to read the Tukey plots</h3>"
         "<p>Each bar is one method's mean over its 25 folds. The whiskers are a "

@@ -1,12 +1,13 @@
 #!/usr/bin/env python
 """Render one metric's table as a standalone image.
 
-Mean value over the 25 folds, one row per endpoint, best value in each row in
-bold. White background, no standard deviations -- meant to drop into a post or a
-slide. `best` is the highest mean for R2 and Spearman and the lowest for MAE, and
-it marks the leading number rather than the Tukey grouping, so on an endpoint
-where several methods sit within noise the bold implies a winner the statistics
-do not support. The Tukey figures in results/figures are the honest version.
+Mean value over the 25 folds, one row per endpoint, white background and no
+standard deviations -- meant to drop into a post or a slide.
+
+Bold marks every method the Tukey correction cannot separate from the leader,
+which on some endpoints is more than one. Bolding the single highest mean would
+imply a winner the statistics do not support, so where two methods are tied,
+either both are bold or neither is.
 
     python 07_spearman_table_image.py                 # Spearman
     python 07_spearman_table_image.py --metric mae    # MAE
@@ -34,10 +35,16 @@ HEADER_Y = 0.955
 
 def render(metric: str) -> None:
     summary = pd.read_csv(cfg.TABLE_DIR / "summary.csv")
+    sub = summary[summary["metric"] == metric]
     wide = (
-        summary[summary["metric"] == metric]
-        .pivot(index="endpoint", columns="method", values="mean")
+        sub.pivot(index="endpoint", columns="method", values="mean")
         .reindex(index=cfg.TARGET_COLS, columns=cfg.METHODS)
+    )
+    # Every method the Tukey correction cannot separate from the leader, not just
+    # the leading mean. Where two are tied, both are bold or neither is.
+    on_top = (
+        sub[sub["tukey_group"].isin(("best", "equivalent"))]
+        .groupby("endpoint")["method"].apply(set)
     )
     methods = [m for m in cfg.METHODS if m in wide.columns and wide[m].notna().any()]
     wide = wide[methods]
@@ -66,20 +73,19 @@ def render(metric: str) -> None:
     rule_y = HEADER_Y - 0.075
     ax.plot([LABEL_X, 0.999], [rule_y, rule_y], color="#10171A", lw=1.1)
 
-    higher_is_better = cfg.METRIC_HIGHER_IS_BETTER[metric]
     for i, endpoint in enumerate(cfg.TARGET_COLS):
         if endpoint not in wide.index:
             continue
         y = rule_y - 0.035 - i * ROW_H
         ax.text(LABEL_X, y, endpoint, fontsize=10, ha="left", va="center", family="monospace")
         row = wide.loc[endpoint]
-        best = row.idxmax() if higher_is_better else row.idxmin()
+        best = on_top.get(endpoint, set())
         for x, m in zip(col_x, methods):
             ax.text(
                 x, y, f"{row[m]:.3f}", fontsize=10.5, ha="center", va="center",
                 family="monospace",
-                fontweight="bold" if m == best else "normal",
-                color="#10171A" if m == best else "#394743",
+                fontweight="bold" if m in best else "normal",
+                color="#10171A" if m in best else "#394743",
             )
         ax.plot([LABEL_X, 0.999], [y - ROW_H / 2, y - ROW_H / 2], color="#DDE4E1", lw=0.6)
 

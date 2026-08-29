@@ -53,29 +53,34 @@ Tukey HSD over 25 folds, counted across every endpoint and metric combination.
 Twenty-seven combinations on the ExpansionRx set, from nine endpoints and three
 metrics.
 
-| Method | Best | Tied with best | Worse |
+Where two methods cannot be separated, both are counted as tied. Calling the one
+with the higher mean the winner would be the bold-maximum habit in a different
+costume.
+
+| Method | Best alone | Tied for best | Worse |
 | --- | ---: | ---: | ---: |
-| Monroe + TabPFN | 16 | 2 | 9 |
-| ChemProp + CheMeleon | 11 | 1 | 15 |
+| Monroe + TabPFN | 12 | 6 | 9 |
+| ChemProp + CheMeleon | 7 | 5 | 15 |
 | ChemProp single-task | 0 | 4 | 23 |
 | ChemProp multi-task | 0 | 4 | 23 |
 | LightGBM + Morgan | 0 | 0 | 27 |
 | MEGA-CL | 0 | 0 | 27 |
 | Mol-JEPA + TabICL | 0 | 0 | 27 |
 
-Monroe takes 16 of 27 and ties on two more. CheMeleon takes the other 11.
-Nothing else is best on a single combination.
+Nineteen of the 27 combinations have a single method at the top. The other eight
+have two or three that cannot be told apart. Monroe is at the top of 18 of them
+and CheMeleon 12, and nothing else is ever at the top.
 
 The split between those two follows the assay, not the amount of data. Monroe
-wins LogD, both microsomal stability endpoints, and both Caco-2 endpoints.
-CheMeleon wins all three tissue binding endpoints, plus LogS. Caco-2 is the
+leads on LogD, both microsomal stability endpoints, and both Caco-2 endpoints.
+CheMeleon leads on all three tissue binding endpoints, plus LogS. Caco-2 is the
 widest gap. Monroe reaches R squared 0.471 on permeability where nothing else
 clears 0.16, and it wins all 25 folds on all three metrics.
 
 The exception is worth more than the tally. On LogD, the endpoint with the most
-measurements, single-task ChemProp is statistically tied with the best. Given
-enough data, the model learns a representation as good as the one it would have
-been handed.
+measurements, single-task ChemProp shares the top with Monroe on all three
+metrics. Given enough data, the model learns a representation as good as the one
+it would have been handed.
 
 MEGA-CL and Mol-JEPA are best on nothing and tied with the best on nothing, and
 both are pre-trained foundation models. The benefit belongs to a particular
@@ -89,7 +94,7 @@ to Monroe. The difference is the representation.
 
 Eighteen combinations, from six endpoints and three metrics.
 
-| Method | Best | Tied with best | Worse |
+| Method | Best alone | Tied for best | Worse |
 | --- | ---: | ---: | ---: |
 | Monroe + TabPFN | 18 | 0 | 0 |
 | every other method | 0 | 0 | 18 |
