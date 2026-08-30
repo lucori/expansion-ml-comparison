@@ -17,7 +17,7 @@ Writes to results/figures and results/tables:
                              with the Tukey grouping (best / equivalent / worse)
   head_to_head.csv           mean difference, fold win rate and paired p value
 
-Endpoints that do not yet have all three methods are skipped with a warning, so
+Endpoints that do not yet have every method are skipped with a warning, so
 this can be run against a partial sweep.
 
     python 05_report.py
@@ -35,18 +35,36 @@ import seaborn as sns
 import config as cfg
 from model_comparison import best_method, make_tukey_plot, paired_test, tukey_groups
 
-# The questions worth asking of these seven methods.
+# The questions worth asking, which depend on which methods are on the page.
+PAIRED_QUESTIONS = {
+    "foundation": [
+        ("chemprop", "chemeleon"),  # does the foundation model earn its keep?
+        (cfg.LGBM_METHOD, "chemeleon"),  # does the GNN beat the fingerprint baseline?
+        ("chemprop_st", "chemprop"),  # what does multitask training buy, on its own?
+        (cfg.LGBM_METHOD, "chemprop_st"),  # GNN vs fingerprints, both single-task
+        ("chemprop_st", cfg.MEGACL_METHOD),  # does MEGA-CL pre-training beat a plain single-task GNN?
+        (cfg.MEGACL_METHOD, "chemeleon"),  # foundation model against foundation model
+        ("chemeleon", cfg.MONROE_METHOD),  # the two strongest foundation models, head to head
+        (cfg.LGBM_METHOD, cfg.MONROE_METHOD),  # frozen embeddings in context vs fingerprints
+        (cfg.MONROE_METHOD, cfg.MOLJEPA_METHOD),  # two frozen encoders, two in-context heads
+        ("chemeleon", cfg.MOLJEPA_METHOD),  # fine-tuned representation vs multimodal frozen one
+    ],
+    # The Trimole-Hybrid page asks one question in several ways: is choosing a
+    # model per endpoint worth more than choosing a good architecture once?
+    "trimole": [
+        ("chemeleon", cfg.TRIMOLE_METHOD),  # selection against the best single backbone
+        (cfg.LGBM_METHOD, cfg.TRIMOLE_METHOD),  # and against the cheapest baseline
+        ("chemprop", cfg.TRIMOLE_METHOD),  # against multitask message passing
+        ("chemprop", "chemeleon"),  # does the foundation model earn its keep?
+        ("chemprop_st", "chemprop"),  # what does multitask training buy, on its own?
+        (cfg.LGBM_METHOD, "chemprop_st"),  # GNN vs fingerprints, both single-task
+    ],
+}
+
 COMPARISONS = [
-    ("chemprop", "chemeleon"),  # does the foundation model earn its keep?
-    (cfg.LGBM_METHOD, "chemeleon"),  # does the GNN beat the fingerprint baseline?
-    ("chemprop_st", "chemprop"),  # what does multitask training buy, on its own?
-    (cfg.LGBM_METHOD, "chemprop_st"),  # GNN vs fingerprints, both single-task
-    ("chemprop_st", cfg.MEGACL_METHOD),  # does MEGA-CL pre-training beat a plain single-task GNN?
-    (cfg.MEGACL_METHOD, "chemeleon"),  # foundation model against foundation model
-    ("chemeleon", cfg.MONROE_METHOD),  # the two strongest foundation models, head to head
-    (cfg.LGBM_METHOD, cfg.MONROE_METHOD),  # frozen embeddings in context vs fingerprints
-    (cfg.MONROE_METHOD, cfg.MOLJEPA_METHOD),  # two frozen encoders, two in-context heads
-    ("chemeleon", cfg.MOLJEPA_METHOD),  # fine-tuned representation vs multimodal frozen one
+    pair
+    for pair in PAIRED_QUESTIONS[cfg.COMPARISON]
+    if set(pair) <= set(cfg.METHODS)
 ]
 
 PALETTE = {
@@ -57,6 +75,7 @@ PALETTE = {
     cfg.MEGACL_METHOD: "#8172B3",
     cfg.MONROE_METHOD: "#937860",
     cfg.MOLJEPA_METHOD: "#DA8BC3",
+    cfg.TRIMOLE_METHOD: "#CCB974",
 }
 # Three panels to a row, as many rows as the data set needs. ExpansionRx fills a
 # 3x3; the Biogen set is six endpoints, so it gets 3x2 rather than a blank row.
@@ -73,6 +92,17 @@ def load_metrics(path=None) -> pd.DataFrame:
     if not path.exists():
         raise SystemExit(f"{path} not found -- run 04_collect_metrics.py first")
     df = pd.read_csv(path)
+
+    # fold_metrics.csv holds every method that has predictions on this data set,
+    # because collection is shared between the reports. A report covers one
+    # comparison, so anything outside it is dropped here rather than silently
+    # failing the completeness check in usable_metrics below.
+    known = set(cfg.ALL_METHODS)
+    unknown = set(df["method"]) - known
+    if unknown:
+        raise SystemExit(f"unexpected methods in {path.name}: {sorted(unknown)}")
+    df = df[df["method"].isin(cfg.METHODS)].copy()
+
     df["fold_id"] = "r" + df["repeat"].astype(str) + "f" + df["fold"].astype(str)
     return df
 
@@ -80,7 +110,7 @@ def load_metrics(path=None) -> pd.DataFrame:
 def usable_metrics(metrics: pd.DataFrame, min_folds: int) -> tuple[pd.DataFrame, list[str]]:
     """Keep the endpoints where every method has at least `min_folds` shared folds.
 
-    Restricting to the folds all three methods have keeps the comparison paired
+    Restricting to the folds every method has keeps the comparison paired
     while the sweep is still running; with a complete sweep this is a no-op.
     """
     keep, endpoints = [], []
@@ -99,7 +129,10 @@ def usable_metrics(metrics: pd.DataFrame, min_folds: int) -> tuple[pd.DataFrame,
     if skipped:
         print(f"skipping endpoints without {min_folds} shared folds per method: {', '.join(skipped)}")
     if not endpoints:
-        raise SystemExit("no endpoint has all three methods yet")
+        raise SystemExit(
+            f"no endpoint has all {len(cfg.METHODS)} methods of the "
+            f"{cfg.COMPARISON} comparison yet"
+        )
     return pd.concat(keep, ignore_index=True), endpoints
 
 

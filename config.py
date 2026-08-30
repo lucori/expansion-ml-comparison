@@ -122,6 +122,13 @@ if DATASET not in DATASETS:
     )
 ACTIVE = DATASETS[DATASET]
 
+# Which set of methods the report covers. Read here so the paths below can
+# namespace the figures; validated against COMPARISONS once those are defined.
+#
+#     python 05_report.py                          # the seven-method report
+#     ADME_COMPARISON=trimole python 05_report.py  # the five-method one
+COMPARISON = os.environ.get("ADME_COMPARISON", "foundation")
+
 # --- paths ---------------------------------------------------------------
 PROJECT_DIR = Path(__file__).resolve().parent
 
@@ -134,8 +141,13 @@ RESULTS_DIR = PROJECT_DIR / "results" / DATASET
 LOG_DIR = PROJECT_DIR / "logs" / DATASET
 SCRATCH_DIR = PROJECT_DIR / "scratch" / DATASET  # chemprop model dirs, deleted after use
 
-FIGURE_DIR = RESULTS_DIR / "figures"
-TABLE_DIR = RESULTS_DIR / "tables"
+# Predictions and per-fold metrics are shared: they describe a method on a data
+# set, not a report. Figures and tables belong to one comparison, so every report
+# but the default gets its own subdirectory and none of them overwrite each other.
+REPORT_DIR = RESULTS_DIR if COMPARISON == "foundation" else RESULTS_DIR / COMPARISON
+
+FIGURE_DIR = REPORT_DIR / "figures"
+TABLE_DIR = REPORT_DIR / "tables"
 # Control runs that are not methods in the comparison. Kept out of PRED_DIR so
 # 04_collect_metrics.py does not sweep them into the figures.
 SENSITIVITY_DIR = RESULTS_DIR / "sensitivity"
@@ -150,6 +162,16 @@ FINGERPRINT_NPY = DATA_DIR / "morgan_counts.npy"
 MONROE_NPZ = DATA_DIR / "monroe_embeddings.npz"
 # One 512-d Mol-JEPA CLS token per molecule, same convention.
 MOLJEPA_NPZ = DATA_DIR / "moljepa_embeddings.npz"
+
+# Trimole-Hybrid's four molecular views, each cached once per data set in
+# master.csv row order. The three encoders go in one file because they are always
+# read together; the chemistry priors are separate because they are much larger
+# and are built on the CPU while the encoders want the GPU.
+TRIMOLE_EMBED_NPZ = DATA_DIR / "trimole_embeddings.npz"
+TRIMOLE_CHEM_NPZ = DATA_DIR / "trimole_chem.npz"
+# KPGT runs in its own environment (DGL pins an old torch), so its features are
+# written by a separate step and merged into TRIMOLE_EMBED_NPZ.
+TRIMOLE_KPGT_NPY = DATA_DIR / "trimole_kpgt.npy"
 
 PREDICTIONS_PARQUET = RESULTS_DIR / "predictions_all.parquet"
 FOLD_METRICS_CSV = RESULTS_DIR / "fold_metrics.csv"
@@ -167,14 +189,20 @@ class Paths:
 
     dataset: DataSet
     results: Path
+    comparison: str = "foundation"
+
+    @property
+    def report(self) -> Path:
+        """Where one comparison's figures and tables live, mirroring REPORT_DIR."""
+        return self.results if self.comparison == "foundation" else self.results / self.comparison
 
     @property
     def figures(self) -> Path:
-        return self.results / "figures"
+        return self.report / "figures"
 
     @property
     def tables(self) -> Path:
-        return self.results / "tables"
+        return self.report / "tables"
 
     @property
     def sensitivity(self) -> Path:
@@ -193,10 +221,11 @@ class Paths:
         return PROJECT_DIR / "data" / self.dataset.name / "master.csv"
 
 
-def paths(name: str) -> Paths:
+def paths(name: str, comparison: str | None = None) -> Paths:
+    """One data set's outputs, for a comparison (the active one by default)."""
     if name not in DATASETS:
         raise SystemExit(f"unknown data set {name!r} -- choose from {', '.join(DATASETS)}")
-    return Paths(DATASETS[name], PROJECT_DIR / "results" / name)
+    return Paths(DATASETS[name], PROJECT_DIR / "results" / name, comparison or COMPARISON)
 
 # --- data columns --------------------------------------------------------
 SMILES_COL = "SMILES"
@@ -279,6 +308,22 @@ MONROE_METHOD = "monroe"
 # gap against Monroe can be split into representation and head.
 MOLJEPA_METHOD = "moljepa"
 
+# Trimole-Hybrid (Luo et al., Bioinformatics 2026, doi:10.1101/2026.08.24.746660) is
+# not a model but a selection framework, so it is the one arm here whose "method"
+# is a procedure rather than an architecture. For each task it builds a pool of
+# candidate predictors over four molecular views -- a ChemBERTa sequence encoder,
+# a KPGT graph encoder, a UniMol 3D encoder and blocks of classical chemistry
+# priors -- fits every candidate, keeps whichever scores best on the validation
+# split, and only then touches the test set.
+#
+# Unlike MEGA-CL, Monroe and Mol-JEPA, this arm is *not* the authors' code. Their
+# release is an audit package: the paths are placeholders, no weights or cached
+# embeddings are included, every script is wired to the TDC benchmark's directory
+# layout, and LICENSE_PENDING.md reserves all rights. 12_run_trimole.py is
+# therefore a reimplementation of the method from the paper and that source, using
+# independently obtained checkpoints. The report says so wherever it names it.
+TRIMOLE_METHOD = "trimole"
+
 METHOD_LABELS = {
     LGBM_METHOD: "LightGBM + Morgan",
     "chemprop_st": VARIANTS["chemprop_st"]["label"],
@@ -287,8 +332,34 @@ METHOD_LABELS = {
     MEGACL_METHOD: "MEGA-CL",
     MONROE_METHOD: "Monroe + TabPFN",
     MOLJEPA_METHOD: "Mol-JEPA + TabICL",
+    TRIMOLE_METHOD: "Trimole-Hybrid",
 }
-METHODS = list(METHOD_LABELS)
+
+# Every method that can appear in predictions/. Collection works over all of them,
+# so one sweep of 04_collect_metrics.py serves every report.
+ALL_METHODS = list(METHOD_LABELS)
+
+# A report covers a *subset* of them. The two questions being asked are different
+# enough that putting eight methods on one page would answer neither: the first
+# asks which pre-trained representation transfers, the second asks whether picking
+# a model per endpoint beats committing to one architecture.
+COMPARISONS = {
+    "foundation": [
+        LGBM_METHOD, "chemprop_st", "chemprop", "chemeleon",
+        MEGACL_METHOD, MONROE_METHOD, MOLJEPA_METHOD,
+    ],
+    "trimole": [
+        LGBM_METHOD, "chemprop_st", "chemprop", "chemeleon", TRIMOLE_METHOD,
+    ],
+}
+DEFAULT_COMPARISON = "foundation"
+
+if COMPARISON not in COMPARISONS:
+    raise SystemExit(
+        f"unknown ADME_COMPARISON {COMPARISON!r} -- choose from {', '.join(COMPARISONS)}"
+    )
+
+METHODS = list(COMPARISONS[COMPARISON])
 
 
 def is_single_task(variant: str) -> bool:

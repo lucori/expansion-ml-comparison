@@ -141,6 +141,17 @@ The comparison had been run once, on one collection.
 > I'd like to expand this analysis to also use the Biogen dataset from https://github.com/molecularinformatics/Computational-ADME
 
 
+## A second comparison
+
+*29 August 2026*
+
+A method that is not an architecture, and could not be run as released.
+
+**23.**
+
+> I added a new paper @trimole_hybrid.pdf with antoher method. Let's do a comparison of this one the same way we did with the others. However, in this case, I want to just compare with the 3 ChemProp variants, and LightGBM with Morgan fingerprints. Generate a new report for this. Use the ExpansionRx and Biogen sets again. Run on apollo to speed this up a bit.
+
+
 ## Notes on reading these
 
 A few prompts did more work than their length suggests.
@@ -160,6 +171,20 @@ Prompt 21 carries a decision of the same kind. Mol-JEPA's frozen embeddings need
 Prompt 22 is the one that changed the conclusion. It also forced the only structural rewrite in the project: `config.py` had been built around a single collection, so every path had to be namespaced by data set before a second one could be added. Two choices inside it were settled by asking, and both are recorded in the report: all six Biogen endpoints rather than the four well-populated ones, and a cluster-pure holdout of our own rather than the repository's per-endpoint splits.
 
 A follow-up in the same exchange pointed at the HuggingFace dataset. That turned out to matter more than a convenience: the authors released the whole pre-training table, which is what `11_check_pretraining_overlap.py` reads.
+
+Prompt 23 is the first one whose method could not simply be run. The other
+pre-trained arms ship code and weights; this one ships an audit package, with
+placeholder paths, no checkpoints, and all rights reserved. That was surfaced
+before any compute was spent, because it changes what the report is allowed to
+claim: the arm is a reimplementation from the paper, not a rerun of it. The one
+decision settled by asking was how much of the candidate pool to build, and the
+answer was all four molecular views, which meant obtaining three checkpoints
+separately from their original authors.
+
+It also produced the second structural change in the project. `config.py` had
+been built around one report covering every method; a second report covering a
+different subset meant naming the comparisons and namespacing the figures by
+them. The seven-method report was verified byte-identical afterwards.
 
 This file was itself asked for, and then revised, by three further prompts. They are not listed above, since they produced the file rather than the analysis.
 

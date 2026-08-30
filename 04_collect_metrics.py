@@ -57,7 +57,7 @@ def report_coverage(metrics: pd.DataFrame) -> None:
     expected = cfg.N_REPEATS * cfg.N_SPLITS
     counts = metrics.pivot_table(
         index="endpoint", columns="method", values="r2", aggfunc="count"
-    ).reindex(index=cfg.TARGET_COLS, columns=cfg.METHODS)
+    ).reindex(index=cfg.TARGET_COLS, columns=cfg.ALL_METHODS)
     print(f"\nfolds per endpoint and method (of {expected}):")
     print(counts.fillna(0).astype(int).to_string())
 
@@ -65,7 +65,7 @@ def report_coverage(metrics: pd.DataFrame) -> None:
     if incomplete:
         print(f"\n{incomplete} endpoint/method combinations are still incomplete")
     else:
-        print(f"\ncomplete: {len(metrics)} rows ({len(cfg.TARGET_COLS)} x {len(cfg.METHODS)} x {expected})")
+        print(f"\ncomplete: {len(metrics)} rows ({len(cfg.TARGET_COLS)} x {len(cfg.ALL_METHODS)} x {expected})")
 
     if metrics[cfg.METRICS].isna().any().any():
         raise SystemExit("NaN metric values -- check the prediction files")
@@ -76,7 +76,7 @@ def summarise(metrics: pd.DataFrame) -> pd.DataFrame:
     summary = (
         metrics.groupby(["endpoint", "method"])[cfg.METRICS]
         .agg(["mean", "std"])
-        .reindex(pd.MultiIndex.from_product([cfg.TARGET_COLS, cfg.METHODS], names=["endpoint", "method"]))
+        .reindex(pd.MultiIndex.from_product([cfg.TARGET_COLS, cfg.ALL_METHODS], names=["endpoint", "method"]))
         .dropna(how="all")
     )
     summary.columns = [f"{metric}_{stat}" for metric, stat in summary.columns]
@@ -91,7 +91,7 @@ def main() -> None:
     cfg.ensure_dirs()
     preds = load_predictions()
 
-    unknown = set(preds["method"]) - set(cfg.METHODS)
+    unknown = set(preds["method"]) - set(cfg.ALL_METHODS)
     if unknown:
         raise SystemExit(f"unexpected methods in the prediction files: {sorted(unknown)}")
 
@@ -114,7 +114,7 @@ def main() -> None:
     for metric in cfg.METRICS:
         wide = summary.pivot(index="endpoint", columns="method", values=f"{metric}_mean")
         sd = summary.pivot(index="endpoint", columns="method", values=f"{metric}_std")
-        shown = wide.reindex(index=cfg.TARGET_COLS, columns=cfg.METHODS).copy()
+        shown = wide.reindex(index=cfg.TARGET_COLS, columns=cfg.ALL_METHODS).copy()
         for col in shown.columns:
             shown[col] = [
                 "" if np.isnan(m) else f"{m:6.3f} +/- {s:.3f}"
