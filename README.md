@@ -377,14 +377,20 @@ TabPFN v3 weights are licence gated. Register at
 Licenses tab, and put the API key in `TABPFN_TOKEN`. TabPFN v2 is not a
 substitute. It caps at 500 features and Monroe hands it 720.
 
-A disclosure. Monroe's authors have run their model on this data set. Their
-repository ships a notebook that predicts the untransformed ExpansionRx
-measurements and compares the result against OpenADMET's CheMeleon baseline. The
-pre-training corpus was screened by InChIKey against the test sets of the
-benchmarks they report, which do not include this one. The folds, the transform,
-and the test set here are ours, and no Monroe hyperparameter was tuned on them.
-The model was still published with these molecules in view in a way ChemProp and
-LightGBM were not.
+Monroe cannot have seen these labels. It pre-trains on 1,152 named tasks: 62
+graph-level semi-empirical quantum properties from PM6, 1,089 binary PubChem
+bioassay calls from PCBA, and one conformer denoising objective. PM6 is computed
+chemistry and PCBA is screening activity. Neither carries an ADME measurement,
+so nothing scored here reached the model as a training label, on either data
+set. Molecules are a separate question from labels. PCBA is drawn from PubChem,
+so some of these structures may have been seen without their measurements
+attached, which is what pre-training is.
+
+One thing is still worth recording. Monroe's authors have run their model on
+this data set. Their repository ships a notebook that predicts the untransformed
+ExpansionRx measurements and compares the result against OpenADMET's CheMeleon
+baseline. The folds, the transform, and the test set here are ours, and no
+Monroe hyperparameter was tuned on them.
 
 ### Reproducing the Mol-JEPA arm
 
@@ -418,9 +424,11 @@ comparison as an eighth method.
 
 ### Checking Mol-JEPA's pre-training overlap
 
-Mol-JEPA's authors evaluated on this data set too, but unlike Monroe they
-released the whole pre-training table, so the overlap can be measured rather
-than assumed.
+Mol-JEPA's authors evaluated on this data set too, and here label overlap is a
+real question. Two of the fourteen modalities are experimental label vectors
+from ChEMBL, PCBA, and TDC, and TDC does carry ADME tasks. The authors released
+the whole pre-training table, so the overlap can be measured rather than
+assumed.
 
 ```bash
 curl -L -o metadata.csv https://huggingface.co/datasets/Flogrammer/Mol-JEPA-dataset/resolve/main/metadata.csv

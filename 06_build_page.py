@@ -501,7 +501,7 @@ def build() -> str:
                "MEGA-CL against single-task ChemProp, paired by fold. Both are one model "
                "per endpoint, so this isolates the pre-training."),
         "<p>Where it does help is where the data runs out. On LOG_MGMB, the smallest "
-        "endpoint at 188 training molecules, MEGA-CL beats LightGBM by 0.187 R². On the "
+        "endpoint at 222 training molecules, MEGA-CL beats LightGBM by 0.187 R². On the "
         "two Caco-2 endpoints it collapses, and not only on R²: its Spearman ρ of 0.225 on "
         "LOG_Caco_AB is half of what LightGBM manages. The lesson is not that pre-training "
         "fails, since the only two methods that win anything here are both pre-trained. "
@@ -540,16 +540,23 @@ def build() -> str:
         "vary. The only thing that changes between folds is which molecules are in the "
         "support set.</p>",
         '<div class="panel howto">'
-        "<h3>A disclosure</h3>"
-        "<p>Monroe's authors have run their model on this data set. Their repository ships "
-        "a notebook that predicts the untransformed ExpansionRx measurements and compares "
-        "the result against OpenADMET's CheMeleon baseline. The pre-training corpus was "
-        "screened by InChIKey against the test sets of the benchmarks they report, which do "
-        "not include this one.</p>"
-        "<p>The folds, the transform and the test set here are ours, and no Monroe "
-        "hyperparameter was tuned on them. But the model was published with these molecules "
-        "in view in a way ChemProp and LightGBM were not, and that is worth knowing when "
-        "reading the two Caco-2 panels.</p>"
+        "<h3>Could Monroe have seen these labels?</h3>"
+        "<p>It could not. Monroe pre-trains on 1,152 tasks and every one of them is public "
+        "and named: 62 graph-level semi-empirical quantum properties from PM6, 1,089 binary "
+        "PubChem bioassay calls from PCBA, and one conformer denoising objective. PM6 is "
+        "computed chemistry and PCBA is screening activity. Neither carries an ADME "
+        "measurement, so LogD, microsomal stability, Caco-2 permeability and plasma protein "
+        "binding have no route into that training signal, on this data set or the Biogen "
+        "one.</p>"
+        "<p>Seeing a molecule is a different matter from seeing its label. PCBA is drawn "
+        "from PubChem, so some of these structures may well have appeared in pre-training "
+        "without any of these measurements attached. That is what pre-training is, and every "
+        "pre-trained arm in this comparison had the same opportunity.</p>"
+        "<p>One thing is still worth stating. Monroe's authors have run their model on this "
+        "data set, and their repository ships a notebook that predicts the untransformed "
+        "ExpansionRx measurements against OpenADMET's CheMeleon baseline. The folds, the "
+        "transform and the test set here are ours, and no Monroe hyperparameter was tuned "
+        "on them.</p>"
         "</div>",
         "<h2>Question 6 — does adding modalities beat adding scale?</h2>",
         f'<p>Mol-JEPA{ref("moljepa")} is the same shape of arm as Monroe and a different bet '
@@ -579,10 +586,12 @@ def build() -> str:
         "endpoint in the study, it reaches 0.503 against CheMeleon's 0.642. It is a "
         "respectable model that happens to be in a study with two better ones.</p>",
         '<div class="panel howto">'
-        "<h3>Checking the disclosure</h3>"
-        "<p>Mol-JEPA's authors also evaluated on this data set, so the caveat raised for "
-        "Monroe applies here too. The difference is that here it can be checked. They "
-        "released the entire pre-training table, 4,663,780 rows, with an InChIKey for every "
+        "<h3>Checking the pre-training table</h3>"
+        "<p>Mol-JEPA's authors also evaluated on this data set, and here the question of "
+        "label overlap is a real one. Two of the fourteen modalities are experimental label "
+        "vectors from ChEMBL, PCBA and TDC, and TDC does carry ADME tasks. It is also the "
+        "one model where the question can be settled exactly, because the authors released "
+        "the entire pre-training table, 4,663,780 rows, with an InChIKey for every "
         "molecule.</p>"
         "<p>Joining our 7,608 molecules to it gives <b>no exact key matches at all</b>. Two "
         "molecules share a connectivity block with one of ours, both from PubChem BioAssay, "
@@ -591,8 +600,8 @@ def build() -> str:
         "rows. Whatever this model saw in pre-training, it was not these molecules and it "
         "was not these labels.</p>"
         "<p>The check is <code>11_check_pretraining_overlap.py</code> in the repository. "
-        "Monroe's pre-training corpus is not published as a table, so the same check cannot "
-        "be run there.</p>"
+        "Monroe's corpus is not published as a table, but its task list is, and it contains "
+        "no ADME endpoint to leak.</p>"
         "</div>",
         "<h2>Ranking is healthier than R²</h2>",
         "<p>Several endpoints post R² at or below zero while ranking test compounds "
@@ -710,7 +719,7 @@ def build() -> str:
         "<p>The Mol-JEPA pre-training check was run again, and it matters more on this "
         "side: the Biogen set is public and reaches that pre-training table through "
         "Therapeutic Data Commons, which carries a column for each of the six endpoints. "
-        "59 of the 3,520 molecules do appear by exact InChIKey, 1.7% of them, through "
+        "59 of the 3,521 molecules do appear by exact InChIKey, 1.7% of them, through "
         "nabla-DFT, PubChem BioAssay and TDC, with 132 more sharing a connectivity block. "
         "Not one carries a Biogen measurement, and those six label columns are empty "
         "across all 4.66 million rows. Structures overlap slightly. Labels do not.</p>",
@@ -766,7 +775,7 @@ def build() -> str:
         f'TabICL{ref("tabicl")} in context, which is what their model card recommends. '
         "A TabPFN head was run over the same embeddings as a control.</li>"
         "</ul>",
-        '<p class="repo">Every script, the data set and all 1,879,150 predictions '
+        '<p class="repo">Every script, the data set and all 2,483,250 predictions '
         'are at <a href="https://github.com/PatWalters/expansion-ml-comparison">'
         'github.com/PatWalters/expansion-ml-comparison</a>. The figures and tables '
         'on this page rebuild from the stored predictions in about a minute, with '
