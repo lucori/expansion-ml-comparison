@@ -382,9 +382,15 @@ graph-level semi-empirical quantum properties from PM6, 1,089 binary PubChem
 bioassay calls from PCBA, and one conformer denoising objective. PM6 is computed
 chemistry and PCBA is screening activity. Neither carries an ADME measurement,
 so nothing scored here reached the model as a training label, on either data
-set. Molecules are a separate question from labels. PCBA is drawn from PubChem,
-so some of these structures may have been seen without their measurements
-attached, which is what pre-training is.
+set. Molecules are a separate question from labels, and that overlap has been
+counted. Blazej Banaszewski, one of Monroe's authors, checked both test sets
+against the pre-training corpora and found no label overlap. One ExpansionRx
+test molecule, carrying LogD and LogS, is in PM6. On the Biogen side about 53%
+of the test molecules are in PM6 and about 8% in PCBA, which is a great deal of
+structural overlap carrying none of these measurements. PM6 contributes
+quantum-chemical descriptors unrelated to these assays, and the PCBA bioassays
+nearest the Biogen endpoints are still different experiments reporting different
+labels.
 
 One thing is still worth recording. Monroe's authors have run their model on
 this data set. Their repository ships a notebook that predicts the untransformed
