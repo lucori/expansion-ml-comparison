@@ -500,6 +500,19 @@ tensor count `08_run_megacl.py` asserts, and it exists for the same reason: a
 substituted or re-initialised checkpoint would otherwise turn the arm into the
 same architecture trained from scratch, without saying so.
 
+This arm's fold numbers are reproducible in distribution, not bitwise. `fit`
+trains under bf16 autocast and GRASP's attention runs over scatter reductions,
+which accumulate with atomics in whatever order the hardware schedules, so two
+runs of the same code with the same seed diverge slightly and fifty epochs
+amplify that: on the smallest fold two identical runs differ by about 1e-2 in
+the predictions. Nothing downstream needs more than that — the Tukey and paired
+tests consume the 25-fold distribution — but it does mean the featurization memo
+cannot be verified by refitting and diffing. `--check-featurization` asserts it
+where the claim actually lives, comparing the memoised graph against the uncached
+one field by field for every molecule, twice each; `--check-cache` refits three
+times and compares the memo's effect against the noise floor between two
+identical runs.
+
 One thing to know before reading the numbers. **GRASP carries no
 stereochemistry.** Its atom tokens are computed without chirality and its graph
 holds only shortest-path distances, so stereoisomers are identical inputs to it
@@ -529,7 +542,7 @@ were scored against.
 
 The notebook holds no logic of its own beyond the install: `grasp_sync.py` does
 the branch handling and the sanity checks, and `15_run_grasp.py --status` and
-`--check-cache` do the reporting and the shim assertion. Anything worth running
+`--check-featurization` do the reporting and the shim assertion. Anything worth running
 twice belongs in a file that can be diffed.
 
 Two details make it survivable. Colab's filesystem does not outlive a dropped
@@ -544,8 +557,25 @@ branch stays reviewable. And the jobs go smallest endpoint first, against the
 `TARGET_COLS` order every other runner uses, so a session cut short leaves whole
 endpoints finished rather than all of them partial.
 
-The arm is FLOP-bound rather than launch-latency bound, which is the opposite of
-MEGA-CL, so unlike that arm it does scale with the card.
+#### What it costs
+
+Measured, on the first two folds: 59.5 s for a LOG_RPPB fold of 87 fit molecules
+and 2,958.9 s for a LogD fold of 4,031. Those two points fit 14.1 ms per
+molecule-epoch plus about 14 s per fold, which puts all 375 folds at **100-135
+GPU-hours** — several times a month's Colab allowance on Google AI Pro, and
+about twenty-five times a first estimate made from the paper rather than from
+the clock. That estimate costed the attention over chemical bonds; GRASP's graph
+connects every atom *pair*, so a 40-atom molecule carries roughly 1,600 edges
+rather than 42, and a batch of 64 carries 100,000.
+
+Both of those folds spent about 0.85 s per optimiser step, the 87-molecule one
+and the 4,031-molecule one alike. A step time that barely responds to how much
+work it is doing is the signature of host-side data plumbing rather than of
+arithmetic, and GRASP's loader runs `num_workers=0`, collating those
+hundred-thousand-edge batches in Python on one core. `15_run_grasp.py --profile`
+times one epoch by phase — featurization, collation, host-to-device copy,
+forward/backward — so that question is settled by measurement before 375 folds
+queue behind the answer.
 
 ## The second comparison: Trimole-Hybrid
 

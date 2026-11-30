@@ -37,17 +37,26 @@ overridden, all of them about the experiment rather than the model:
     join back to the fold file by position and nothing depends on SMILES being
     unique.
 
-One compatibility shim, off by default in effect but on by default in practice:
-GRASP's `MolDataset.__getitem__` re-parses the SMILES and rebuilds a dense
-shortest-path matrix on every access, with `num_workers=0`, so a 4,000-molecule
-endpoint re-featurizes a quarter of a million times per fold. `--no-cache`
-disables the memo and is there so the two can be compared; they must agree
-exactly, because the cache changes only how often the work is done.
+One compatibility shim, on by default: GRASP's `MolDataset.__getitem__`
+re-parses the SMILES and rebuilds a dense shortest-path matrix on every access,
+with `num_workers=0`, so a 4,000-molecule endpoint re-featurizes a quarter of a
+million times per fold. `--no-cache` disables it.
+
+The memo changes only how often that work is done, and `--check-featurization`
+asserts exactly that, bit by bit, on CPU in seconds. It does *not* follow that
+two fine-tunes agree to the last bit: GRASP trains under bf16 autocast over PyG
+scatter reductions, which accumulate with atomics in hardware-scheduled order,
+so two runs of the same code with the same seed diverge a little and fifty
+epochs amplify it. `--check-cache` therefore measures that run-to-run spread and
+compares the memo against it. This arm's fold numbers are reproducible in
+distribution, not bitwise, which is all the 25-fold Tukey tests consume.
 
     GRASP_HOME=~/software/GRASP python 15_run_grasp.py                     # all 225
     python 15_run_grasp.py --endpoint LOG_MGMB --repeat 0 --fold 0         # smoke test
     python 15_run_grasp.py --preflight                                     # checkpoint only
-    python 15_run_grasp.py --check-cache                                   # assert the shim
+    python 15_run_grasp.py --check-featurization                           # assert the shim
+    python 15_run_grasp.py --profile                                       # where the time goes
+    python 15_run_grasp.py --check-cache                                   # memo vs fit noise
     python 15_run_grasp.py --status                                        # progress, no GPU
     python 15_run_grasp.py --sync-every 5                                  # push as it goes
 """
@@ -173,6 +182,41 @@ def install_featurization_cache():
 
     MolDataset.__getitem__ = cached
     MolDataset._memo_installed = True
+    # Kept so `check_featurization` can compare against the real thing even if
+    # a fold has already installed the shim in this process.
+    MolDataset._memo_original = original
+
+
+def install_loader_workers(workers: int) -> None:
+    """Run GRASP's loader in `workers` processes instead of on the training thread.
+
+    Off by default, because `num_workers=0` is the authors' setting. Like the
+    featurization memo this changes how the work is scheduled and not what the
+    model sees: same dataset, same batch size, same shuffle, same seed.
+
+    It is here because the first two folds spent about 0.85 s per optimiser step
+    whether the fold held 87 molecules or 4,031, which is what a single-threaded
+    loader in front of an idle GPU looks like. `--profile` is what decides
+    whether to use it; this is the lever that answer would move. With workers,
+    featurization and the Python-side collation of GRASP's all-pairs edge lists
+    both leave the training thread, each worker keeps its own memo, and
+    `persistent_workers` is what lets those memos survive between epochs.
+
+    `fit` passes `num_workers=0` explicitly, so this overrides rather than
+    defaults.
+    """
+    import grasp.train as train_module
+
+    original = getattr(train_module, "_unpatched_loader", train_module.DataLoader)
+    train_module._unpatched_loader = original
+
+    def loader(*args, **kwargs):
+        kwargs["num_workers"] = workers
+        kwargs["persistent_workers"] = True
+        kwargs["pin_memory"] = True
+        return original(*args, **kwargs)
+
+    train_module.DataLoader = loader
 
 
 def preflight(modules, device: str | None) -> None:
@@ -292,6 +336,8 @@ def run_one(endpoint: str, repeat: int, fold: int, modules, opts) -> bool:
     try:
         if not opts.no_cache:
             install_featurization_cache()
+        if opts.workers:
+            install_loader_workers(opts.workers)
         with open(run_log(opts.tag), "a") as log:
             log.write(f"\n{'=' * 78}\n[{METHOD}] {endpoint} repeat {repeat} fold {fold}\n")
             log.flush()
@@ -347,6 +393,7 @@ def run_one(endpoint: str, repeat: int, fold: int, modules, opts) -> bool:
                 "n_test": len(test_df),
                 "epochs": opts.epochs,
                 "patience": opts.patience,
+                "workers": opts.workers,
                 "best_epoch": result.get("best_epoch"),
                 "validation_score": result.get("validation_score"),
                 "validation_metric": result.get("validation_metric"),
@@ -447,31 +494,229 @@ def report_status() -> None:
             print(f"{remaining} folds left")
 
 
-def check_cache(endpoint: str, repeat: int, fold: int, modules, opts) -> None:
-    """Fit one fold twice, with the featurization memo and without it.
+def check_featurization(endpoint: str, repeat: int, fold: int, modules, opts) -> None:
+    """Assert the memo returns exactly what the uncached call builds.
 
-    The memo only changes how often the graph is rebuilt, so the two runs must
-    agree to the last bit. This is the counterpart of `00_cluster.py --check`:
-    the shim is asserted rather than assumed, and it is asserted by the script
-    that installs it.
+    This is the shim's actual claim, and it is the level at which the claim can
+    be settled: build the dataset `fit` builds, then compare the memoised
+    `__getitem__` against the original tensor by tensor for every molecule, and
+    read each molecule twice to catch anything downstream writing into a cached
+    tensor. Exact, CPU-only, seconds.
+
+    It replaces comparing two fine-tuned models' predictions, which cannot
+    settle it -- see `check_cache`.
+    """
+    import torch
+
+    from mole.training.data.datasets import MolDataset
+
+    _, _, GRASPEncoder = modules
+    fold_df = pd.read_csv(cfg.st_fold_input(endpoint, repeat, fold))
+    train_df = fold_df[fold_df[cfg.SPLIT_COL] == "train"]
+
+    vocabulary = GRASPEncoder.from_pretrained(GRASP_MODEL, device="cpu").vocabulary
+
+    def dataset():
+        return MolDataset(
+            pd.Series(train_df[cfg.SMILES_COL].tolist()),
+            vocabulary,
+            radius_inp=0,
+            useFeatures_inp=False,
+            cls_token=True,
+            labels=np.asarray(train_df[endpoint], dtype=np.float32),
+        )
+
+    install_featurization_cache()
+    original = MolDataset._memo_original
+    plain, memoised = dataset(), dataset()
+
+    for idx in range(len(plain)):
+        want = original(plain, idx).to_dict()
+        for visit in (1, 2):
+            got = memoised[idx].to_dict()
+            if sorted(got) != sorted(want):
+                raise SystemExit(
+                    f"molecule {idx}: memo returned fields {sorted(got)}, "
+                    f"uncached builds {sorted(want)}"
+                )
+            for key in want:
+                if not torch.equal(got[key], want[key]):
+                    raise SystemExit(
+                        f"molecule {idx}, field {key}, visit {visit}: the memo "
+                        f"returned a different tensor from the uncached call. "
+                        f"The memo must change only how often the work is done"
+                    )
+
+    print(
+        f"confirmed on {len(plain)} molecules of {endpoint} r{repeat} f{fold}: "
+        f"every memoised field is bit-identical to the uncached one, twice over"
+    )
+
+
+def check_cache(endpoint: str, repeat: int, fold: int, modules, opts) -> None:
+    """Compare cached and uncached fine-tunes against the run-to-run baseline.
+
+    The honest version of a test I first wrote wrong. Fitting the fold twice and
+    demanding the predictions match to 1e-5 looks like the right check and is
+    not: GRASP fine-tunes under bf16 autocast on CUDA, and its attention runs
+    over PyG scatter reductions, which accumulate with atomics in whatever order
+    the hardware schedules. Two runs of the *same* code with the *same* seed
+    therefore disagree slightly, and 50 epochs of optimisation amplify that. The
+    first run of this check reported 1.47e-02 between the cached and uncached
+    fits and blamed the memo, which `check_featurization` shows to be bit-exact.
+
+    So this fits the fold three times -- twice cached, once not -- and compares
+    the memo's effect against the spread between two identical runs. If the memo
+    is a speed change, the two gaps are the same size. Anything else is a real
+    finding.
+
+    This is also why the arm's numbers are reproducible in distribution rather
+    than bitwise, which is the only thing the 25-fold Tukey tests need.
     """
     out_path = cfg.pred_csv(METHOD, endpoint, repeat, fold)
-    results = {}
-    for use_cache in (True, False):
-        opts.no_cache = not use_cache
+    runs = []
+    for label, no_cache in (("cached", False), ("cached again", False), ("uncached", True)):
+        opts.no_cache = no_cache
         opts.force = True
         run_one(endpoint, repeat, fold, modules, opts)
-        results["cached" if use_cache else "uncached"] = pd.read_csv(out_path)["y_pred"].to_numpy()
+        runs.append((label, pd.read_csv(out_path)["y_pred"].to_numpy()))
 
-    delta = float(np.abs(results["cached"] - results["uncached"]).max())
-    print(f"\nmax |cached - uncached| over {len(results['cached'])} test molecules: {delta:.3e}")
-    if delta > 1e-5:
+    (_, first), (_, again), (_, uncached) = runs
+    baseline = float(np.abs(first - again).max())
+    memo = float(np.abs(first - uncached).max())
+    print(f"\nover {len(first)} test molecules of {endpoint} r{repeat} f{fold}:")
+    print(f"  cached vs cached again (same code, same seed): {baseline:.3e}")
+    print(f"  cached vs uncached     (the memo's effect)   : {memo:.3e}")
+
+    if memo > max(1e-6, 3.0 * baseline):
         raise SystemExit(
-            "the featurization memo changed the predictions. It must only change "
-            "how often the work is done, so this is a bug in the shim, not a "
-            "tolerance to widen"
+            f"the memo moved the predictions by {memo:.3e}, more than three times "
+            f"the {baseline:.3e} two identical runs differ by. That is not float "
+            f"noise, so it is a bug in the shim rather than a tolerance to widen"
         )
-    print("confirmed: the memo is a speed change only")
+    if baseline > 1e-6:
+        print(
+            f"\nnote: two identical runs already differ by {baseline:.3e}. That is "
+            f"bf16 autocast over nondeterministic scatter reductions, not this arm; "
+            f"fold numbers are reproducible in distribution, not bitwise."
+        )
+    print("confirmed: the memo is indistinguishable from run-to-run noise")
+
+
+def profile_fold(endpoint: str, repeat: int, fold: int, modules, opts) -> None:
+    """Where one fold's time actually goes, phase by phase.
+
+    The smoke folds came in at about 0.85 s per optimiser step whether the fold
+    held 87 molecules or 4,031 -- roughly twenty times what a 93.5 M-parameter
+    model needs for 64 small graphs on a modern card, and nearly flat in the
+    amount of work. Constant per step and indifferent to the model is the shape
+    of host-side data plumbing, and there is a candidate: GRASP's loader runs
+    `num_workers=0` over graphs whose edge list is every atom *pair* rather than
+    every bond, so a 40-atom molecule carries about 1,600 edges and a batch of 64
+    carries 100,000, all collated in Python on one core.
+
+    Whether that is the bottleneck decides how 375 of these can be run at all,
+    so it gets measured rather than argued. One epoch of one fold, three phases
+    timed separately, nothing written.
+    """
+    import torch
+    from torch_geometric.loader import DataLoader
+
+    from mole.training.data.datasets import MolDataset
+
+    _, GRASPPredictor, GRASPEncoder = modules
+    fold_df = pd.read_csv(cfg.st_fold_input(endpoint, repeat, fold))
+    train_df = fold_df[fold_df[cfg.SPLIT_COL] == "train"]
+    smiles = pd.Series(train_df[cfg.SMILES_COL].tolist())
+    labels = np.asarray(train_df[endpoint], dtype=np.float32)
+    batch_size = opts.batch_size
+    steps = -(-len(smiles) // batch_size)
+
+    encoder = GRASPEncoder.from_pretrained(GRASP_MODEL, device=opts.device)
+    predictor = GRASPPredictor.from_encoder(encoder, task="regression", method="full")
+    device = predictor.device
+    use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
+
+    def sync():
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+
+    def dataset():
+        return MolDataset(
+            smiles, predictor.vocabulary, radius_inp=0, useFeatures_inp=False,
+            cls_token=True, labels=labels,
+        )
+
+    print(
+        f"profiling {endpoint} r{repeat} f{fold}: {len(smiles)} molecules, "
+        f"batch {batch_size}, {steps} steps/epoch, device {device}, bf16 {use_bf16}"
+    )
+
+    original = MolDataset.__getitem__
+    plain = dataset()
+    start = time.time()
+    graphs = [original(plain, i) for i in range(len(plain))]
+    featurize = time.time() - start
+    edges = float(np.mean([g.edge_index.shape[1] for g in graphs]))
+    atoms = float(np.mean([g.x.shape[0] for g in graphs]))
+
+    install_featurization_cache()
+    warm = dataset()
+    for i in range(len(warm)):  # first epoch's featurization, memoised
+        warm[i]
+    loader = DataLoader(warm, batch_size=batch_size, shuffle=True, num_workers=0)
+
+    start = time.time()
+    batches = list(loader)
+    collate = time.time() - start
+
+    start = time.time()
+    for batch in batches:
+        batch.to(device)
+    sync()
+    transfer = time.time() - start
+
+    trainable = [p for p in predictor.model.parameters() if p.requires_grad]
+    optimizer = torch.optim.AdamW(trainable, lr=1e-5, weight_decay=1e-4)
+    predictor.model.train()
+    sync()
+    start = time.time()
+    for batch in batches:
+        batch = batch.to(device)
+        optimizer.zero_grad(set_to_none=True)
+        with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_bf16):
+            output = predictor.model(batch)
+            target = batch.target_labels.float().reshape_as(output)
+            loss = torch.nn.functional.smooth_l1_loss(output, target)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+        optimizer.step()
+    sync()
+    full = time.time() - start
+
+    print(f"\nmean molecule: {atoms:.1f} atoms, {edges:.0f} edges ({edges / max(atoms, 1):.1f} per atom)")
+    print(f"\n{'phase':<34}{'seconds':>9}{'per step':>10}")
+    for name, seconds in (
+        ("featurize once, uncached", featurize),
+        ("collate one epoch (memo warm)", collate),
+        ("host to device", transfer),
+        ("collate + transfer + fwd/bwd/step", full),
+        ("  of which compute", full - collate - transfer),
+    ):
+        print(f"{name:<34}{seconds:>9.2f}{seconds / steps:>10.3f}")
+
+    share = (collate + transfer) / full if full else 0.0
+    print(
+        f"\ndata plumbing is {share:.0%} of the epoch. "
+        + (
+            "The GPU is mostly idle, so the loader is the thing to fix -- "
+            "`num_workers` and `persistent_workers` are loader settings, not "
+            "changes to the model or the data, so the arm stays the authors'."
+            if share > 0.4
+            else "The time is in the model, so the schedule is what it is and the "
+            "queue has to shrink rather than speed up."
+        )
+    )
 
 
 def checkpoint(folds: int) -> None:
@@ -515,6 +760,13 @@ def main() -> None:
     parser.add_argument("--patience", type=int, default=DEFAULT_PATIENCE, help="early-stopping patience (default: the authors' %(default)s)")
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="batch size (default: the authors' %(default)s)")
     parser.add_argument("--no-cache", action="store_true", help="do not memoise featurization; slower, same predictions")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=0,
+        help="load batches in N processes instead of on the training thread "
+        "(default: %(default)s, the authors' setting; see --profile)",
+    )
     parser.add_argument("--preflight", action="store_true", help="check the checkpoint and exit")
     parser.add_argument("--status", action="store_true", help="how far along the sweep is, and exit")
     parser.add_argument(
@@ -524,9 +776,19 @@ def main() -> None:
         help="after every N folds, run grasp_sync.py to push them (default: off)",
     )
     parser.add_argument(
+        "--check-featurization",
+        action="store_true",
+        help="assert the memo is bit-exact against the uncached call, then exit (no GPU)",
+    )
+    parser.add_argument(
         "--check-cache",
         action="store_true",
-        help="fit one fold with and without the memo and assert they agree, then exit",
+        help="fit one fold three times and compare the memo against run-to-run noise, then exit",
+    )
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="time one epoch of one fold by phase and exit; finds out what the step time is",
     )
     opts = parser.parse_args()
 
@@ -542,10 +804,15 @@ def main() -> None:
     if opts.preflight:
         return
 
-    if opts.check_cache:
-        endpoint = endpoint_order(list(opts.endpoint))[0]
-        check_cache(endpoint, opts.repeat[0], opts.fold[0], modules, opts)
-        return
+    for flag, run in (
+        (opts.check_featurization, check_featurization),
+        (opts.profile, profile_fold),
+        (opts.check_cache, check_cache),
+    ):
+        if flag:
+            endpoint = endpoint_order(list(opts.endpoint))[0]
+            run(endpoint, opts.repeat[0], opts.fold[0], modules, opts)
+            return
 
     jobs = [
         (e, r, f)
