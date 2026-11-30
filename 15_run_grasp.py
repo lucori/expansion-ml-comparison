@@ -49,12 +49,14 @@ exactly, because the cache changes only how often the work is done.
     python 15_run_grasp.py --preflight                                     # checkpoint only
     python 15_run_grasp.py --check-cache                                   # assert the shim
     python 15_run_grasp.py --status                                        # progress, no GPU
+    python 15_run_grasp.py --sync-every 5                                  # push as it goes
 """
 
 import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from datetime import timedelta
@@ -393,11 +395,26 @@ def report_status() -> None:
         print(f"no folds finished yet on {cfg.DATASET} (of {expected})")
         return
 
-    rows = [json.loads(path.read_text()) for path in records]
-    frame = pd.DataFrame(rows)
-    hours = frame["seconds"].sum() / 3600
+    rows = []
+    for path in records:
+        try:
+            rows.append(json.loads(path.read_text()))
+        except json.JSONDecodeError:
+            print(f"  (skipping {path.name}: not valid JSON, probably a truncated write)")
+    if not rows:
+        print(f"no readable fold records on {cfg.DATASET} (of {expected})")
+        return
 
+    # These records now travel through git between sessions, so a partial or
+    # older-format one should cost a column of the report rather than the report.
+    frame = pd.DataFrame(rows)
+    for column in ("endpoint", "fold", "best_epoch", "validation_score", "seconds", "epochs"):
+        if column not in frame:
+            frame[column] = np.nan
+
+    hours = frame["seconds"].sum() / 3600
     print(f"{cfg.DATASET}: {len(frame)} of {expected} folds, {hours:.1f} GPU-hours spent")
+
     summary = (
         frame.groupby("endpoint")
         .agg(
@@ -407,22 +424,27 @@ def report_status() -> None:
             seconds=("seconds", "mean"),
         )
         .round(2)
-        .reindex([e for e in cfg.TARGET_COLS if e in set(frame["endpoint"])])
+        .reindex([e for e in cfg.TARGET_COLS if e in set(frame["endpoint"].dropna())])
     )
     print(summary.to_string())
 
-    limit = int(frame["epochs"].iloc[0])
-    stopped = float((frame["best_epoch"] < limit).mean())
-    print(f"\n{stopped:.0%} of folds early-stopped before the {limit}-epoch limit")
+    limits = frame["epochs"].dropna()
+    if not limits.empty and frame["best_epoch"].notna().any():
+        limit = int(limits.iloc[0])
+        stopped = float((frame["best_epoch"].dropna() < limit).mean())
+        print(f"\n{stopped:.0%} of folds early-stopped before the {limit}-epoch limit")
 
     if len(frame) < expected:
         remaining = expected - len(frame)
         rate = frame["seconds"].mean()
-        print(
-            f"{remaining} folds left; at the mean {rate:.0f}s per fold that is "
-            f"about {remaining * rate / 3600:.1f} hours, though the endpoints run "
-            f"smallest first so the remainder is the expensive half"
-        )
+        if pd.notna(rate) and rate > 0:
+            print(
+                f"{remaining} folds left; at the mean {rate:.0f}s per fold that is "
+                f"about {remaining * rate / 3600:.1f} hours, though the endpoints run "
+                f"smallest first so the remainder is the expensive half"
+            )
+        else:
+            print(f"{remaining} folds left")
 
 
 def check_cache(endpoint: str, repeat: int, fold: int, modules, opts) -> None:
@@ -452,6 +474,33 @@ def check_cache(endpoint: str, repeat: int, fold: int, modules, opts) -> None:
     print("confirmed: the memo is a speed change only")
 
 
+def checkpoint(folds: int) -> None:
+    """Hand the finished folds to whatever is making them durable.
+
+    Deliberately a subprocess call to a separate script rather than anything
+    this file knows how to do. The runner's job is to fit models; where the
+    output is kept is somebody else's problem, and on Colab it is a GitHub
+    branch (see grasp_sync.py). A failure here is reported and ignored: losing
+    a checkpoint is worth a warning, not the loss of the queue behind it.
+    """
+    script = cfg.PROJECT_DIR / "grasp_sync.py"
+    if not script.exists():
+        print(f"  [sync] {script} not found; skipping", flush=True)
+        return
+    print(f"  [sync] {folds} folds finished, pushing", flush=True)
+    done = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, cwd=cfg.PROJECT_DIR
+    )
+    for line in (done.stdout or done.stderr).strip().splitlines():
+        print(f"  [sync] {line}", flush=True)
+    if done.returncode != 0:
+        print(
+            "  [sync] push failed. The queue continues, but these folds are only "
+            "on local disk until the next successful push.",
+            flush=True,
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -468,6 +517,12 @@ def main() -> None:
     parser.add_argument("--no-cache", action="store_true", help="do not memoise featurization; slower, same predictions")
     parser.add_argument("--preflight", action="store_true", help="check the checkpoint and exit")
     parser.add_argument("--status", action="store_true", help="how far along the sweep is, and exit")
+    parser.add_argument(
+        "--sync-every",
+        type=int,
+        default=0,
+        help="after every N folds, run grasp_sync.py to push them (default: off)",
+    )
     parser.add_argument(
         "--check-cache",
         action="store_true",
@@ -505,8 +560,16 @@ def main() -> None:
 
     start = time.time()
     ran = 0
+    since_sync = 0
     for endpoint, repeat, fold in jobs:
-        ran += run_one(endpoint, repeat, fold, modules, opts)
+        did_run = run_one(endpoint, repeat, fold, modules, opts)
+        ran += did_run
+        since_sync += did_run
+        if opts.sync_every and since_sync >= opts.sync_every:
+            checkpoint(opts.sync_every)
+            since_sync = 0
+    if opts.sync_every and since_sync:
+        checkpoint(since_sync)
 
     elapsed = timedelta(seconds=round(time.time() - start))
     print(f"\n{ran} fold models trained, {len(jobs) - ran} already present, {elapsed} elapsed")
