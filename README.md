@@ -250,6 +250,7 @@ python 09_run_monroe.py --embed                 # embed every molecule once
 python 09_run_monroe.py                         # in-context fits
 python 10_run_moljepa.py --embed
 python 10_run_moljepa.py
+python 15_run_grasp.py                          # 375 fine-tunes, see below
 ```
 
 A single-task arm fits one model per endpoint per fold, so 225 on ExpansionRx
@@ -447,6 +448,90 @@ and neither carries an ADME measurement. The table has columns named for the
 nine ExpansionRx endpoints, and every one of them is empty in all 4.66 million
 rows. The download is about 2 GB and the scan takes a couple of minutes.
 
+### Reproducing the GRASP arm
+
+GRASP was released after this comparison was built, so it is the one arm whose
+numbers are not yet in the tables above. The arm itself is here and runs; the
+375 fold models it needs are queued. The headline counts, the figures and the
+`What was compared` table pick it up once they exist.
+
+`15_run_grasp.py` does not vendor GRASP. Clone
+[caithmac/GRASP](https://github.com/caithmac/GRASP), `pip install -e .` in it,
+and point `GRASP_HOME` at it. The weights are pulled from
+[caithmac/GRASP](https://huggingface.co/caithmac/GRASP) on first use and are
+released under CC BY-NC 4.0, which is more restrictive than the rest of this
+repository. Their `pyproject.toml` pins nothing and ships no lock file, so the
+versions below are what this arm actually ran on rather than what it requires.
+
+```bash
+export GRASP_HOME=~/software/GRASP
+python 15_run_grasp.py --preflight             # checkpoint only, no training
+python 15_run_grasp.py                         # the folds
+```
+
+GRASP is a 93.5 M-parameter, 12-layer graph transformer, hidden width 768, with
+attention biased by shortest-path graph distance and atoms tokenised as radius-0
+Morgan identifiers. Pre-training runs in two stages: graph replaced-token
+detection in the ELECTRA style over ZINC20, then assay supervision on 511,898
+ChEMBL 36 molecules carrying labels from 642 sparsely observed binding and
+functional assays. The released checkpoint is the Stage 2 encoder, which is not
+a property predictor on its own.
+
+The arm is the authors' `method="full"`, their default and the protocol behind
+the only OpenADMET number they publish. That makes it a fine-tuning arm rather
+than a frozen-encoder one, so it is the direct counterpart of MEGA-CL: one model
+per endpoint per fold, 225 on ExpansionRx and 150 on Biogen, reading the same
+`st_<endpoint>_r{r}_f{f}.csv` fold files as the single-task ChemProp arm.
+Everything about the optimisation is theirs, by way of `grasp.train.fit` — 60
+epochs, patience 12, batch 64, AdamW at 1e-5 with weight decay 1e-4, linear
+warmup over a tenth of the steps and constant after, smooth-L1 loss, target
+standardisation fitted on the training labels only, their mixture over layers
+4/8/10/12 with an atom-attention pooler, and their practice of restoring the
+best-validation epoch. Three things are overridden, all about the experiment and
+not the model: the split, which arrives as the fold's own `train`/`val`/`test`
+column; the seed, which becomes `fold_seed(repeat, fold)` so the 25 replicates
+differ; and the final evaluation, because `fit` writes no predictions, so the
+script loads the fine-tuned predictor and predicts the test rows in file order.
+
+The run asserts on every fold that the predictor was fine-tuned from the
+published checkpoint, by checking the `source_checkpoint_sha256` that `fit`
+records against the SHA-256 the authors publish. This is the counterpart of the
+tensor count `08_run_megacl.py` asserts, and it exists for the same reason: a
+substituted or re-initialised checkpoint would otherwise turn the arm into the
+same architecture trained from scratch, without saying so.
+
+One thing to know before reading the numbers. **GRASP carries no
+stereochemistry.** Its atom tokens are computed without chirality and its graph
+holds only shortest-path distances, so stereoisomers are identical inputs to it
+and necessarily get identical predictions. 2,058 of the 7,608 ExpansionRx SMILES
+and 452 of the 3,521 Biogen SMILES carry stereo markers. Its own model card says
+the encoder should not be used to tell stereoisomers apart.
+
+There is no pre-training overlap check for this arm. GRASP's authors do not
+redistribute their corpora and publish no list of the 642 Stage 2 assays, and
+unlike Mol-JEPA's released pre-training table there is nothing here to join
+against. GRASP's paper also reports its own OpenADMET results. No claim is made
+either way about overlap between its pre-training and these test sets; the
+numbers are reported as they came out.
+
+#### Running it on Colab
+
+There is no local GPU here, so this arm ran on Google Colab rather than on the
+machine the other GPU arms used. `grasp_colab.ipynb` is the whole run: it
+installs the dependencies, clones both repositories, writes `15_run_grasp.py`
+and the registry edits into the clone, rebuilds the folds, and queues the 375
+fine-tunes.
+
+Two details make it survivable. `predictions/` and
+`results/<dataset>/grasp_training/` are symlinked to Google Drive, so a dropped
+runtime costs the fold in flight and nothing else — the run skips every fold
+that already has a prediction file. And the jobs go smallest endpoint first,
+against the `TARGET_COLS` order every other runner uses, so a session cut short
+leaves whole endpoints finished rather than all of them partial.
+
+The arm is FLOP-bound rather than launch-latency bound, which is the opposite of
+MEGA-CL, so unlike that arm it does scale with the card.
+
 ## The second comparison: Trimole-Hybrid
 
 Everything above compares architectures. Trimole-Hybrid asks a different
@@ -623,6 +708,8 @@ than half-trusted.
 | `09_run_monroe.py` | the Monroe arm, embedding cache and in-context fits |
 | `10_run_moljepa.py` | the Mol-JEPA arm, both downstream heads |
 | `11_check_pretraining_overlap.py` | joins this test set to Mol-JEPA's pre-training table |
+| `15_run_grasp.py` | the GRASP arm, one fine-tune per endpoint per fold |
+| `grasp_colab.ipynb` | the Colab run that produced it |
 | `04_collect_metrics.py` | predictions to per-fold R², Spearman ρ, and MAE |
 | `12_run_trimole.py` | the Trimole-Hybrid arm, its four view caches and the per-fold selection |
 | `12b_extract_kpgt.py` | KPGT graph features, in their own environment |
@@ -634,7 +721,7 @@ than half-trusted.
 | `page_kit.py` | stylesheet and page furniture shared by both reports |
 | `model_comparison.py` | Tukey helpers |
 | `PROMPTS.md` | the prompts this analysis was built from |
-| `results/<dataset>/fold_metrics.csv` | 1,575 and 1,050 rows, one per endpoint, method, repeat, and fold |
+| `results/<dataset>/fold_metrics.csv` | one row per endpoint, method, repeat, and fold |
 | `results/<dataset>/predictions_all.parquet` | every retained prediction |
 | `results/<dataset>/tables/` | summary and head-to-head tables |
 

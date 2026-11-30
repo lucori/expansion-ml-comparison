@@ -48,6 +48,10 @@ PAIRED_QUESTIONS = {
         (cfg.LGBM_METHOD, cfg.MONROE_METHOD),  # frozen embeddings in context vs fingerprints
         (cfg.MONROE_METHOD, cfg.MOLJEPA_METHOD),  # two frozen encoders, two in-context heads
         ("chemeleon", cfg.MOLJEPA_METHOD),  # fine-tuned representation vs multimodal frozen one
+        (cfg.MONROE_METHOD, cfg.GRASP_METHOD),  # in-context prediction vs a fine-tuned graph transformer
+        ("chemeleon", cfg.GRASP_METHOD),  # foundation-initialised D-MPNN vs foundation graph transformer
+        (cfg.MEGACL_METHOD, cfg.GRASP_METHOD),  # two fine-tuned foundation models, same protocol shape
+        ("chemprop_st", cfg.GRASP_METHOD),  # does assay-supervised pre-training beat a plain single-task GNN?
     ],
     # The Trimole-Hybrid page asks one question in several ways: is choosing a
     # model per endpoint worth more than choosing a good architecture once?
@@ -75,6 +79,7 @@ PALETTE = {
     cfg.MEGACL_METHOD: "#8172B3",
     cfg.MONROE_METHOD: "#937860",
     cfg.MOLJEPA_METHOD: "#DA8BC3",
+    cfg.GRASP_METHOD: "#64B5CD",
     cfg.TRIMOLE_METHOD: "#CCB974",
 }
 # Three panels to a row, as many rows as the data set needs. ExpansionRx fills a

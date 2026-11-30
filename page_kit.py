@@ -29,6 +29,7 @@ METHOD_COLOR = {
     "megacl": "#8172B3",
     "monroe": "#937860",
     "moljepa": "#DA8BC3",
+    "grasp": "#64B5CD",
     "trimole": "#CCB974",
 }
 
@@ -40,6 +41,7 @@ SHORT = {
     "megacl": "MEGA-CL",
     "monroe": "Monroe",
     "moljepa": "Mol-JEPA",
+    "grasp": "GRASP",
     "trimole": "Trimole",
 }
 

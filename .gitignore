@@ -20,6 +20,9 @@ results/*/*/figures/*
 # One JSON per fold recording the whole 60-candidate pool. The aggregate that the
 # report actually reads is tables/selection.csv, which stays tracked.
 results/*/trimole_selection/
+# One JSON per fold recording what GRASP's own fine-tuning run reported: the
+# best epoch and its validation MAE. Same rule -- bulk, kept out of the tree.
+results/*/grasp_training/
 results/*/.*_done
 results/.*_done
 # The control run behind the Mol-JEPA section -- 225 more prediction files. The

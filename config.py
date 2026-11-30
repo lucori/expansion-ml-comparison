@@ -14,6 +14,8 @@ Six modelling approaches are compared on the nine endpoints in
                downstream (arXiv 2608.18982)
   moljepa      Mol-JEPA's frozen multimodal encoder plus TabICL, likewise nothing
                trained downstream (arXiv 2608.22642)
+  grasp        GRASP fine-tuned from the authors' checkpoint, one endpoint at a
+               time (github.com/caithmac/GRASP)
 
 The chemprop side of the pipeline follows the setup in
 ~/software/applicability/UNIQUE/scripts/config.py: the same endpoint groups, the
@@ -308,6 +310,18 @@ MONROE_METHOD = "monroe"
 # gap against Monroe can be split into representation and head.
 MOLJEPA_METHOD = "moljepa"
 
+# GRASP (github.com/caithmac/GRASP) is a 93.5 M-parameter, 12-layer graph
+# transformer: pre-trained on ZINC20 by graph replaced-token detection, then
+# adapted on 511,898 ChEMBL 36 molecules carrying labels from 642 sparsely
+# observed binding and functional assays. Unlike Monroe and Mol-JEPA it is not a
+# frozen-encoder arm. Its authors' downstream protocol, and the one behind the
+# only OpenADMET number they publish, is endpoint-specific *full* fine-tuning, so
+# that is what 15_run_grasp.py runs: `method="full"`, every hyperparameter at
+# their default, one model per endpoint per fold. That makes it the direct
+# counterpart of MEGA-CL, and like MEGA-CL it reads the same
+# st_<endpoint>_r{r}_f{f}.csv folds as the single-task chemprop arm.
+GRASP_METHOD = "grasp"
+
 # Trimole-Hybrid (Luo et al., Bioinformatics 2026, doi:10.1101/2026.08.24.746660) is
 # not a model but a selection framework, so it is the one arm here whose "method"
 # is a procedure rather than an architecture. For each task it builds a pool of
@@ -332,6 +346,7 @@ METHOD_LABELS = {
     MEGACL_METHOD: "MEGA-CL",
     MONROE_METHOD: "Monroe + TabPFN",
     MOLJEPA_METHOD: "Mol-JEPA + TabICL",
+    GRASP_METHOD: "GRASP",
     TRIMOLE_METHOD: "Trimole-Hybrid",
 }
 
