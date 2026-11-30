@@ -518,9 +518,14 @@ numbers are reported as they came out.
 
 There is no local GPU here, so this arm ran on Google Colab rather than on the
 machine the other GPU arms used. `grasp_colab.ipynb` is the whole run: it
-installs the dependencies, clones both repositories, writes `15_run_grasp.py`
-and the registry edits into the clone, rebuilds the folds, and queues the 375
-fine-tunes.
+installs the dependencies, clones this repository and GRASP's, rebuilds the fold
+files, checks the checkpoint, times the smallest and largest folds, and queues
+the 375 fine-tunes.
+
+It deliberately does not run `00b_prepare_biogen.py`. `biogen_adme_3521.csv` is
+committed with its `cluster` and `ds` columns already in it, and rebuilding them
+would risk a train/test split that differed from the one the other seven arms
+were scored against.
 
 Two details make it survivable. `predictions/` and
 `results/<dataset>/grasp_training/` are symlinked to Google Drive, so a dropped
