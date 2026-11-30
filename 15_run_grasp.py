@@ -47,6 +47,8 @@ exactly, because the cache changes only how often the work is done.
     GRASP_HOME=~/software/GRASP python 15_run_grasp.py                     # all 225
     python 15_run_grasp.py --endpoint LOG_MGMB --repeat 0 --fold 0         # smoke test
     python 15_run_grasp.py --preflight                                     # checkpoint only
+    python 15_run_grasp.py --check-cache                                   # assert the shim
+    python 15_run_grasp.py --status                                        # progress, no GPU
 """
 
 import argparse
@@ -376,6 +378,80 @@ def run_one(endpoint: str, repeat: int, fold: int, modules, opts) -> bool:
     return True
 
 
+def report_status() -> None:
+    """What the fine-tuning runs reported, per endpoint.
+
+    Reads the per-fold JSON records rather than the predictions, because they
+    carry what the predictions cannot: how many epochs each fold actually used,
+    and what it scored on the held-out fifth. Answers "how far along is this, and
+    are the folds early-stopping or running the full schedule" in one place
+    rather than in a notebook cell.
+    """
+    records = sorted((cfg.RESULTS_DIR / "grasp_training").glob("*.json"))
+    expected = len(cfg.TARGET_COLS) * cfg.N_REPEATS * cfg.N_SPLITS
+    if not records:
+        print(f"no folds finished yet on {cfg.DATASET} (of {expected})")
+        return
+
+    rows = [json.loads(path.read_text()) for path in records]
+    frame = pd.DataFrame(rows)
+    hours = frame["seconds"].sum() / 3600
+
+    print(f"{cfg.DATASET}: {len(frame)} of {expected} folds, {hours:.1f} GPU-hours spent")
+    summary = (
+        frame.groupby("endpoint")
+        .agg(
+            folds=("fold", "size"),
+            best_epoch=("best_epoch", "mean"),
+            val_mae=("validation_score", "mean"),
+            seconds=("seconds", "mean"),
+        )
+        .round(2)
+        .reindex([e for e in cfg.TARGET_COLS if e in set(frame["endpoint"])])
+    )
+    print(summary.to_string())
+
+    limit = int(frame["epochs"].iloc[0])
+    stopped = float((frame["best_epoch"] < limit).mean())
+    print(f"\n{stopped:.0%} of folds early-stopped before the {limit}-epoch limit")
+
+    if len(frame) < expected:
+        remaining = expected - len(frame)
+        rate = frame["seconds"].mean()
+        print(
+            f"{remaining} folds left; at the mean {rate:.0f}s per fold that is "
+            f"about {remaining * rate / 3600:.1f} hours, though the endpoints run "
+            f"smallest first so the remainder is the expensive half"
+        )
+
+
+def check_cache(endpoint: str, repeat: int, fold: int, modules, opts) -> None:
+    """Fit one fold twice, with the featurization memo and without it.
+
+    The memo only changes how often the graph is rebuilt, so the two runs must
+    agree to the last bit. This is the counterpart of `00_cluster.py --check`:
+    the shim is asserted rather than assumed, and it is asserted by the script
+    that installs it.
+    """
+    out_path = cfg.pred_csv(METHOD, endpoint, repeat, fold)
+    results = {}
+    for use_cache in (True, False):
+        opts.no_cache = not use_cache
+        opts.force = True
+        run_one(endpoint, repeat, fold, modules, opts)
+        results["cached" if use_cache else "uncached"] = pd.read_csv(out_path)["y_pred"].to_numpy()
+
+    delta = float(np.abs(results["cached"] - results["uncached"]).max())
+    print(f"\nmax |cached - uncached| over {len(results['cached'])} test molecules: {delta:.3e}")
+    if delta > 1e-5:
+        raise SystemExit(
+            "the featurization memo changed the predictions. It must only change "
+            "how often the work is done, so this is a bug in the shim, not a "
+            "tolerance to widen"
+        )
+    print("confirmed: the memo is a speed change only")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -391,12 +467,29 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="batch size (default: the authors' %(default)s)")
     parser.add_argument("--no-cache", action="store_true", help="do not memoise featurization; slower, same predictions")
     parser.add_argument("--preflight", action="store_true", help="check the checkpoint and exit")
+    parser.add_argument("--status", action="store_true", help="how far along the sweep is, and exit")
+    parser.add_argument(
+        "--check-cache",
+        action="store_true",
+        help="fit one fold with and without the memo and assert they agree, then exit",
+    )
     opts = parser.parse_args()
 
     cfg.ensure_dirs()
+
+    # --status reads files only, so it needs neither the checkout nor a GPU.
+    if opts.status:
+        report_status()
+        return
+
     modules = grasp_modules()
     preflight(modules, opts.device)
     if opts.preflight:
+        return
+
+    if opts.check_cache:
+        endpoint = endpoint_order(list(opts.endpoint))[0]
+        check_cache(endpoint, opts.repeat[0], opts.fold[0], modules, opts)
         return
 
     jobs = [

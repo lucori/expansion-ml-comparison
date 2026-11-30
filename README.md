@@ -527,6 +527,11 @@ committed with its `cluster` and `ds` columns already in it, and rebuilding them
 would risk a train/test split that differed from the one the other seven arms
 were scored against.
 
+The notebook holds no logic of its own beyond mounting Drive and installing:
+`colab_setup.py` does the linking and the sanity checks, and
+`15_run_grasp.py --status` and `--check-cache` do the reporting and the shim
+assertion. Anything worth running twice belongs in a file that can be diffed.
+
 Two details make it survivable. `predictions/` and
 `results/<dataset>/grasp_training/` are symlinked to Google Drive, so a dropped
 runtime costs the fold in flight and nothing else — the run skips every fold
@@ -714,7 +719,8 @@ than half-trusted.
 | `10_run_moljepa.py` | the Mol-JEPA arm, both downstream heads |
 | `11_check_pretraining_overlap.py` | joins this test set to Mol-JEPA's pre-training table |
 | `15_run_grasp.py` | the GRASP arm, one fine-tune per endpoint per fold |
-| `grasp_colab.ipynb` | the Colab run that produced it |
+| `grasp_colab.ipynb` | the Colab run that produced it, thin calls only |
+| `colab_setup.py` | points the GRASP outputs at Drive and checks the clone |
 | `04_collect_metrics.py` | predictions to per-fold R², Spearman ρ, and MAE |
 | `12_run_trimole.py` | the Trimole-Hybrid arm, its four view caches and the per-fold selection |
 | `12b_extract_kpgt.py` | KPGT graph features, in their own environment |
