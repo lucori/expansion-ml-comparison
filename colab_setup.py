@@ -103,19 +103,46 @@ def main() -> None:
         help="the Drive folder to keep the outputs in (default: %(default)s)",
     )
     parser.add_argument(
+        "--no-drive",
+        action="store_true",
+        help="skip the symlinks and keep the outputs on local disk; see the warning it prints",
+    )
+    parser.add_argument(
         "--hf-home",
         default="/content/hf-cache",
         help="where to cache the 374 MB checkpoint; keep it off Drive (default: %(default)s)",
     )
     opts = parser.parse_args()
 
+    check_arm()
+
+    if opts.no_drive:
+        expected = sum(
+            len(d.targets) * cfg.N_REPEATS * cfg.N_SPLITS for d in cfg.DATASETS.values()
+        )
+        print(
+            "\n--no-drive: the outputs stay on local disk.\n"
+            f"  On Colab that disk does not survive a dropped runtime, so all\n"
+            f"  {expected} folds have to finish in one session, or be downloaded\n"
+            "  before it ends. Download them with the notebook's last cell, and\n"
+            "  do it while the queue is still running rather than after.\n"
+            "  Mounting Drive instead makes a disconnect cost one fold."
+        )
+        for name in cfg.DATASETS:
+            (cfg.PROJECT_DIR / "predictions" / name / cfg.GRASP_METHOD).mkdir(
+                parents=True, exist_ok=True
+            )
+            (cfg.PROJECT_DIR / "results" / name / "grasp_training").mkdir(
+                parents=True, exist_ok=True
+            )
+        return
+
     drive = Path(opts.drive).expanduser()
     if not drive.parent.exists():
         raise SystemExit(
-            f"{drive.parent} does not exist -- mount Drive before running this"
+            f"{drive.parent} does not exist -- mount Drive before running this, "
+            "or pass --no-drive to keep the outputs on local disk"
         )
-
-    check_arm()
 
     for template, drive_template in LINKED:
         for name in cfg.DATASETS:
