@@ -557,25 +557,34 @@ branch stays reviewable. And the jobs go smallest endpoint first, against the
 `TARGET_COLS` order every other runner uses, so a session cut short leaves whole
 endpoints finished rather than all of them partial.
 
-#### What it costs
+#### What it costs, and the one thing that decides it
 
-Measured, on the first two folds: 59.5 s for a LOG_RPPB fold of 87 fit molecules
-and 2,958.9 s for a LogD fold of 4,031. Those two points fit 14.1 ms per
-molecule-epoch plus about 14 s per fold, which puts all 375 folds at **100-135
-GPU-hours** — several times a month's Colab allowance on Google AI Pro, and
-about twenty-five times a first estimate made from the paper rather than from
-the clock. That estimate costed the attention over chemical bonds; GRASP's graph
-connects every atom *pair*, so a 40-atom molecule carries roughly 1,600 edges
-rather than 42, and a batch of 64 carries 100,000.
+Measured three ways, because the first two estimates were both wrong.
 
-Both of those folds spent about 0.85 s per optimiser step, the 87-molecule one
-and the 4,031-molecule one alike. A step time that barely responds to how much
-work it is doing is the signature of host-side data plumbing rather than of
-arithmetic, and GRASP's loader runs `num_workers=0`, collating those
-hundred-thousand-edge batches in Python on one core. `15_run_grasp.py --profile`
-times one epoch by phase — featurization, collation, host-to-device copy,
-forward/backward — so that question is settled by measurement before 375 folds
-queue behind the answer.
+The arithmetic is 1,285 GFLOP per optimiser step, from the PyTorch profiler on a
+real batch of 64 LogD molecules (1,552 nodes, 36,220 edges — GRASP's graph is
+all-pairs, so a 28.5-atom molecule carries about 766 edges). Over all 375 folds
+that is roughly 466,000 steps and **0.60 EFLOP**.
+
+The host side is negligible: 0.40 ms to featurize a molecule and **1.0 ms to
+collate a batch of 64**, measured on one CPU core with GRASP's own `MolDataset`.
+Against the 0.85 s per step the first folds spent, collation is 0.1% and the
+first epoch's featurization 3%. `num_workers` is not the lever — `--workers`
+exists but the measurement says it buys nothing.
+
+So the 0.85 s/step is on the device, and it implies an effective **1.51
+TFLOP/s**. No bf16-capable card is that slow; that figure is fp32-class, which
+is what GRASP falls back to when `torch.cuda.is_bf16_supported()` is false — on
+a T4 or a P100, for instance. The same 0.60 EFLOP at a quarter of peak comes to
+roughly 2 h on an A100, 4 h on an RTX 4090, 9 h on a 3090, and 70-80 h on a T4.
+**The card is a 40x factor here and the price per hour is not**, so the only
+scheduling decision that matters is refusing to run this on a card without
+bf16.
+
+Those per-card hours are a FLOP model at an assumed efficiency, not
+measurements; the number to trust is a re-run of the LOG_RPPB fold on a card
+whose name you have checked. `15_run_grasp.py --profile` prints the device and
+whether bf16 is active, alongside the phase timings.
 
 ## The second comparison: Trimole-Hybrid
 

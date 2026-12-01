@@ -194,13 +194,13 @@ def install_loader_workers(workers: int) -> None:
     featurization memo this changes how the work is scheduled and not what the
     model sees: same dataset, same batch size, same shuffle, same seed.
 
-    It is here because the first two folds spent about 0.85 s per optimiser step
-    whether the fold held 87 molecules or 4,031, which is what a single-threaded
-    loader in front of an idle GPU looks like. `--profile` is what decides
-    whether to use it; this is the lever that answer would move. With workers,
-    featurization and the Python-side collation of GRASP's all-pairs edge lists
-    both leave the training thread, each worker keeps its own memo, and
-    `persistent_workers` is what lets those memos survive between epochs.
+    It was added on the theory that the loader explained the first folds' 0.85 s
+    per optimiser step, and the measurement says it does not: on one CPU core,
+    GRASP's own `MolDataset` takes 0.40 ms to featurize a molecule and PyG takes
+    1.0 ms to collate a batch of 64 real LogD molecules. That is 0.1% of the
+    step. The flag stays because it costs nothing and a box with a slow CPU and
+    several folds in parallel might yet want it, but it is not the lever for
+    this arm -- the step is 1,285 GFLOP and belongs on a card with bf16.
 
     `fit` passes `num_workers=0` explicitly, so this overrides rather than
     defaults.
@@ -606,18 +606,16 @@ def check_cache(endpoint: str, repeat: int, fold: int, modules, opts) -> None:
 def profile_fold(endpoint: str, repeat: int, fold: int, modules, opts) -> None:
     """Where one fold's time actually goes, phase by phase.
 
-    The smoke folds came in at about 0.85 s per optimiser step whether the fold
-    held 87 molecules or 4,031 -- roughly twenty times what a 93.5 M-parameter
-    model needs for 64 small graphs on a modern card, and nearly flat in the
-    amount of work. Constant per step and indifferent to the model is the shape
-    of host-side data plumbing, and there is a candidate: GRASP's loader runs
-    `num_workers=0` over graphs whose edge list is every atom *pair* rather than
-    every bond, so a 40-atom molecule carries about 1,600 edges and a batch of 64
-    carries 100,000, all collated in Python on one core.
+    The smoke folds came in at about 0.85 s per optimiser step. One step is
+    1,285 GFLOP on a real batch of 64, so that is an effective 1.51 TFLOP/s --
+    an fp32-class number, which is what GRASP falls back to when
+    `torch.cuda.is_bf16_supported()` is false. The host side was ruled out
+    separately: 0.40 ms to featurize a molecule, 1.0 ms to collate a batch.
 
-    Whether that is the bottleneck decides how 375 of these can be run at all,
-    so it gets measured rather than argued. One epoch of one fold, three phases
-    timed separately, nothing written.
+    So the first thing this prints is the device and whether bf16 is on, because
+    that is a 40x factor and everything else here is rounding. The phase timings
+    follow, to confirm the host side is still negligible on whatever machine
+    this is.
     """
     import torch
     from torch_geometric.loader import DataLoader
