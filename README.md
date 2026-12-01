@@ -527,6 +527,26 @@ against. GRASP's paper also reports its own OpenADMET results. No claim is made
 either way about overlap between its pre-training and these test sets; the
 numbers are reported as they came out.
 
+#### Running it on a rented box
+
+`grasp_box.sh` is the shorter route and the one to prefer. It provisions any
+Ubuntu box with NVIDIA drivers -- the `pytorch/pytorch` images on vast.ai and
+RunPod are what it was written against -- and its first act is to refuse a card
+without bf16, because that single property is a 40x factor on this arm and no
+amount of waiting or retrying fixes it. Then it clones both repositories,
+installs the dependency set, rebuilds the fold files, runs the preflight, and
+times one LOG_RPPB fold so the rest can be priced before it is committed to.
+
+    export GITHUB_TOKEN=...     # optional, pushes folds as they finish
+    bash grasp_box.sh
+
+At the measured 0.60 EFLOP the whole arm is a couple of hours on an A100 and
+about four on an RTX 4090, which at late-2026 marketplace rates is one to two
+dollars. Colab was tried first and is the worse venue: it does not say which
+card it is about to give you, it substitutes T4s when the A100 pool is dry, and
+it refuses outright when every pool is. Paying a dollar for a card you chose is
+simpler than any of that.
+
 #### Running it on Colab
 
 There is no local GPU here, so this arm ran on Google Colab rather than on the
@@ -765,6 +785,7 @@ than half-trusted.
 | `15_run_grasp.py` | the GRASP arm, one fine-tune per endpoint per fold |
 | `grasp_colab.ipynb` | the Colab run that produced it, thin calls only |
 | `grasp_sync.py` | keeps the GRASP folds on a branch, so a dropped runtime costs one |
+| `grasp_box.sh` | provisions a rented GPU box for the GRASP arm, and refuses one without bf16 |
 | `04_collect_metrics.py` | predictions to per-fold R², Spearman ρ, and MAE |
 | `12_run_trimole.py` | the Trimole-Hybrid arm, its four view caches and the per-fold selection |
 | `12b_extract_kpgt.py` | KPGT graph features, in their own environment |
